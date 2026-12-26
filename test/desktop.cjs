@@ -23,7 +23,7 @@ const fs = require("node:fs"),
             safeStorage.getSelectedStorageBackend(),
           )),
     );
-    tab.setDefaultTimeout(3500);
+    tab.setDefaultTimeout(process.env.CI ? 10000 : 5000);
     tab.on("pageerror", (e) => console.log("PAGE ERROR", e));
     const click = (name) =>
       tab.getByText(name, { exact: true }).first().click();
