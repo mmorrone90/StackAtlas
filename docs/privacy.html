@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>StackAtlas Privacy Policy</title>
+    <style>
+      :root {
+        color: #18342d;
+        background: #f7faf7;
+        font: 15px/1.65 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 40px 20px 64px;
+      }
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        background: #fefffe;
+        border: 1px solid #e1e8e3;
+        border-radius: 20px;
+        padding: 40px 44px;
+        box-shadow: 0 8px 28px #10271f0a;
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 30px;
+        letter-spacing: -0.8px;
+      }
+      h2 {
+        margin: 30px 0 10px;
+        font-size: 19px;
+        letter-spacing: -0.3px;
+        color: #075540;
+      }
+      p, li {
+        color: #365047;
+      }
+      .meta {
+        color: #60746b;
+        font-size: 13px;
+        margin-bottom: 24px;
+      }
+      .note {
+        background: #edf6ef;
+        border: 1px solid #d5e5db;
+        border-radius: 12px;
+        padding: 14px 18px;
+        font-size: 14px;
+      }
+      code {
+        background: #edf3ef;
+        padding: 2px 6px;
+        border-radius: 6px;
+        font-size: 0.92em;
+      }
+      ul {
+        padding-left: 20px;
+      }
+      a {
+        color: #075540;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>StackAtlas Privacy Policy</h1>
+      <p class="meta">Effective December 26, 2026 &middot; Vega Labs Ltd &middot; org.stackatlas.desktop</p>
+      <p class="note">
+        <strong>Local-first, zero telemetry.</strong> StackAtlas has no hosted database, user account,
+        advertising, or analytics. Your workspace and connected inbox credentials stay on your device.
+      </p>
+
+      <h2>Data Stored on Your Device</h2>
+      <ul>
+        <li><code>workspace.json</code> stores project names, optional emails, service links, optional HMAC-SHA256 credential fingerprints, reviewed billing metadata, ignored message ID hashes, budget settings, and scan history as plain local JSON.</li>
+        <li><code>seed</code> holds a random 32-byte installation seed used for local keyed fingerprints.</li>
+        <li><code>accounts.bin</code> stores connected inbox refresh tokens, optional IMAP app passwords, and sync checkpoints encrypted with Electron <code>safeStorage</code> (Keychain on macOS, DPAPI on Windows, or a supported Linux Secret Service).</li>
+        <li><code>services.bin</code> stores connected developer service credentials and sync checkpoints encrypted with Electron <code>safeStorage</code> for manual and automatic hourly sync.</li>
+      </ul>
+      <p>Raw project keys from folder scans and email message bodies are never stored in <code>workspace.json</code> or logs. One-time imports discard credentials immediately in memory.</p>
+
+      <h2>Permissions and Network Access</h2>
+      <p>The renderer window enforces <code>connect-src 'none'</code>. Optional requests run only in the main process when you initiate them:</p>
+      <ul>
+        <li><strong>Find provider:</strong> For custom domains, only the domain after <code>@</code> is queried via your system DNS resolver for MX records.</li>
+        <li><strong>Google (Gmail):</strong> Read-only scope <code>gmail.readonly</code> with PKCE (<code>S256</code>) and <code>state</code> validation. StackAtlas adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. Gmail data stays on your device solely to show account and billing activity for your review.</li>
+        <li><strong>Zoho Mail Europe:</strong> Read-only scopes <code>ZohoMail.accounts.READ</code> and <code>ZohoMail.messages.READ</code> with PKCE (<code>S256</code>) on <code>http://127.0.0.1:43867/</code>.</li>
+        <li><strong>Microsoft (when enabled):</strong> Delegated scopes <code>offline_access</code>, <code>User.Read</code>, and <code>Mail.Read</code> with PKCE (<code>S256</code>).</li>
+        <li><strong>IMAP &amp; cloud service sync:</strong> When saved for hourly sync, credentials stay encrypted locally in <code>accounts.bin</code> or <code>services.bin</code> via <code>safeStorage</code>; otherwise they are discarded right after the scan.</li>
+      </ul>
+
+      <h2>Controls and Deletion</h2>
+      <ul>
+        <li>Toggle credential fingerprinting, remove saved fingerprints, or clear scan history in <strong>Your workspace</strong>.</li>
+        <li>Use <strong>Disconnect</strong> to remove a saved inbox or service connection locally while preserving reviewed bills and projects.</li>
+        <li>Use <strong>Clear local records</strong> to disconnect all inboxes and services and delete local workspace records.</li>
+        <li>Revoke OAuth access at any time from your Google, Zoho, or Microsoft account security settings.</li>
+      </ul>
+
+      <h2>Contact</h2>
+      <p>Vega Labs Ltd &middot; <a href="https://vegalabs.co.uk">https://vegalabs.co.uk</a></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" role="img" aria-labelledby="title desc">
+  <title id="title">StackAtlas · One map for your apps, accounts, services and bills</title>
+  <desc id="desc">Billing inboxes, GitHub, cloud platforms, and local project folders connect into projects with account attribution, shared services, and one monthly budget.</desc>
+  <defs>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1" fill="#c9ded2"/>
+    </pattern>
+    <radialGradient id="sa-bg" cx="32%" cy="22%" r="88%">
+      <stop offset="0%" stop-color="#0d7257"/>
+      <stop offset="60%" stop-color="#074d3a"/>
+      <stop offset="100%" stop-color="#043326"/>
+    </radialGradient>
+    <linearGradient id="sa-rim" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#9ee5b7" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.25"/>
+    </linearGradient>
+    <linearGradient id="sa-top-face" x1="20" y1="18" x2="80" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#dff2e6"/>
+    </linearGradient>
+    <linearGradient id="sa-mid-top" x1="20" y1="40" x2="80" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a7ecc5"/>
+      <stop offset="100%" stop-color="#53c89a"/>
+    </linearGradient>
+    <linearGradient id="sa-bot-top" x1="20" y1="54" x2="80" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#52c79a"/>
+      <stop offset="100%" stop-color="#228562"/>
+    </linearGradient>
+    <g id="icon-mail" fill="none" stroke="#0d694f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="0" y="0" width="22" height="16" rx="3.5"/>
+      <path d="M1.5 2.5 11 9.5 20.5 2.5"/>
+    </g>
+    <g id="icon-cloud" fill="none" stroke="#0d694f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5.5 15h11a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 6.7 6 4 4 0 0 0 5.5 15Z"/>
+    </g>
+    <g id="icon-folder" fill="none" stroke="#0d694f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 5.5A2.5 2.5 0 0 1 4.5 3h4l2 2.5h7A2.5 2.5 0 0 1 20 8v6.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 2 14.5Z"/>
+    </g>
+    <g id="sa-mark" transform="scale(0.62)">
+      <rect x="4" y="4" width="92" height="92" rx="24" fill="url(#sa-bg)"/>
+      <rect x="4.75" y="4.75" width="90.5" height="90.5" rx="23.25" stroke="url(#sa-rim)" stroke-width="1.5"/>
+      <path d="M18 60.5 50 77v6.5L18 67z" fill="#18664b"/>
+      <path d="M82 60.5 50 77v6.5L82 67z" fill="#2b956f"/>
+      <path d="M18 60.5 50 44l32 16.5L50 77z" fill="url(#sa-bot-top)"/>
+      <path d="M18 47.5 50 64v6.5L18 54z" fill="#2a916e"/>
+      <path d="M82 47.5 50 64v6.5L82 54z" fill="#6ad4ab"/>
+      <path d="M18 47.5 50 31l32 16.5L50 64z" fill="url(#sa-mid-top)"/>
+      <path d="M18 33.5 50 50v6.5L18 40z" fill="#b7d2c4"/>
+      <path d="M82 33.5 50 50v6.5L82 40z" fill="#dcece3"/>
+      <path d="M18 33.5 50 17l32 16.5L50 50z" fill="url(#sa-top-face)"/>
+      <path d="M18 33.5 50 17l32 16.5" stroke="#ffffff" stroke-opacity="0.85" stroke-width="1" stroke-linejoin="round"/>
+      <path d="M39 33.5 50 27.6l11 5.9L50 39.4z" fill="#085742"/>
+      <path d="M50 27.6l11 5.9L50 39.4z" fill="#0f765a"/>
+    </g>
+  </defs>
+
+  <rect width="1200" height="540" fill="#f6faf6" rx="28"/>
+  <rect width="1200" height="540" fill="url(#dots)" rx="28"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="538.5" rx="27.25" fill="none" stroke="#d5e5db" stroke-width="1.5"/>
+
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif" fill="#163e31">
+    <!-- Header -->
+    <use href="#sa-mark" x="52" y="34"/>
+    <text x="128" y="68" font-weight="750" font-size="38" letter-spacing="-1.6">StackAtlas</text>
+    <text x="129" y="92" font-size="14" fill="#4f6d61" font-weight="500">Local-first · Open source · Apache 2.0 · Zero telemetry</text>
+    <text x="1146" y="70" font-size="22" font-weight="600" text-anchor="end" letter-spacing="-0.5">One map for your apps, accounts and bills</text>
+    <path d="M54 118H1146" stroke="#cadfd2" stroke-width="1.5"/>
+
+    <!-- Column headings -->
+    <g font-size="12" letter-spacing="1.8" fill="#43725e" font-weight="700">
+      <text x="54" y="158">SOURCES · HOURLY SYNC</text>
+      <text x="342" y="158">PROJECTS &amp; ACCOUNTS</text>
+      <text x="660" y="158">SERVICES</text>
+      <text x="954" y="158">MONTHLY BUDGET</text>
+    </g>
+
+    <!-- Edges -->
+    <g stroke="#82b4a0" stroke-width="2.2" fill="none">
+      <!-- Sources to Projects -->
+      <path d="M262 224 C302 224 302 246 342 246"/>
+      <path d="M262 320 C302 320 302 246 342 246" stroke-opacity="0.65"/>
+      <path d="M262 320 C302 320 302 392 342 392" stroke-opacity="0.65"/>
+      <path d="M262 416 C302 416 302 392 342 392"/>
+      <!-- Projects to Services (solid) -->
+      <path d="M558 246 H658"/>
+      <path d="M558 392 H658"/>
+      <!-- Shared AI (dashed green) -->
+      <path d="M558 246 C608 246 608 319 658 319" stroke="#248b69" stroke-dasharray="6 5"/>
+      <path d="M558 392 C608 392 608 319 658 319" stroke="#248b69" stroke-dasharray="6 5"/>
+      <!-- Services to Budget -->
+      <path d="M852 246 C902 246 902 319 954 319"/>
+      <path d="M852 319 H954" stroke="#248b69" stroke-dasharray="6 5"/>
+      <path d="M852 392 C902 392 902 319 954 319"/>
+    </g>
+
+    <!-- Column 1: Sources -->
+    <g fill="#fefffe" stroke="#cadecf" stroke-width="1.5">
+      <rect x="54" y="188" width="208" height="72" rx="16"/>
+      <rect x="54" y="284" width="208" height="72" rx="16"/>
+      <rect x="54" y="380" width="208" height="72" rx="16"/>
+    </g>
+    <use href="#icon-mail" x="76" y="216"/>
+    <use href="#icon-cloud" x="76" y="313"/>
+    <use href="#icon-folder" x="76" y="408"/>
+    <text x="112" y="220" font-size="15.5" font-weight="650">Email Inboxes</text>
+    <text x="112" y="240" font-size="12" fill="#5e766b">Zoho · Gmail · IMAP</text>
+    <text x="112" y="316" font-size="15.5" font-weight="650">Cloud &amp; GitHub</text>
+    <text x="112" y="336" font-size="12" fill="#5e766b">6 developer platforms</text>
+    <text x="112" y="412" font-size="15.5" font-weight="650">Local Folders</text>
+    <text x="112" y="432" font-size="12" fill="#5e766b">Manifests &amp; icons</text>
+
+    <!-- Column 2: Projects -->
+    <g fill="#fefffe" stroke="#cadecf" stroke-width="1.5">
+      <rect x="342" y="206" width="216" height="80" rx="17"/>
+      <rect x="342" y="352" width="216" height="80" rx="17"/>
+    </g>
+    <rect x="358" y="224" width="44" height="44" rx="13" fill="#08604c"/>
+    <circle cx="380" cy="246" r="10" fill="none" stroke="#ffffff" stroke-width="2.2"/>
+    <circle cx="380" cy="246" r="3.5" fill="#a7ecc5"/>
+    <text x="415" y="242" font-size="16" font-weight="680">Field Notes</text>
+    <text x="415" y="262" font-size="12" fill="#0e6a4f" font-weight="550">lee@example.com</text>
+
+    <rect x="358" y="370" width="44" height="44" rx="13" fill="#7962ae"/>
+    <rect x="371" y="383" width="18" height="18" rx="4" fill="none" stroke="#ffffff" stroke-width="2.2"/>
+    <path d="M376 388h8M376 393h5" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="415" y="388" font-size="16" font-weight="680">Bloom Studio</text>
+    <text x="415" y="408" font-size="12" fill="#0e6a4f" font-weight="550">studio@example.com</text>
+
+    <!-- Column 3: Services -->
+    <g fill="#fefffe" stroke="#cadecf" stroke-width="1.5">
+      <rect x="658" y="216" width="194" height="60" rx="15"/>
+      <rect x="658" y="289" width="194" height="60" rx="15" fill="#dff4e8" stroke="#5db28e" stroke-width="1.8"/>
+      <rect x="658" y="362" width="194" height="60" rx="15"/>
+    </g>
+    <g text-anchor="middle">
+      <text x="755" y="244" font-size="15.5" font-weight="650">Hosting · $10</text>
+      <text x="755" y="262" font-size="11.5" fill="#5e766b">1 app · @example</text>
+
+      <text x="755" y="317" font-size="15.5" font-weight="700" fill="#075540">Shared AI · $36</text>
+      <text x="755" y="335" font-size="11.5" fill="#176a50">2 apps · counted once</text>
+
+      <text x="755" y="390" font-size="15.5" font-weight="650">Database · $25</text>
+      <text x="755" y="408" font-size="11.5" fill="#5e766b">1 app · studio@</text>
+    </g>
+
+    <!-- Column 4: Budget Card -->
+    <rect x="954" y="206" width="192" height="226" rx="22" fill="#095642"/>
+    <g fill="#f4fff9" text-anchor="middle">
+      <text x="1050" y="256" font-size="14.5" fill="#cbe9da" font-weight="550">Monthly total</text>
+      <text x="1050" y="318" font-size="48" font-weight="750" letter-spacing="-1.5">$71</text>
+      <rect x="984" y="344" width="132" height="8" rx="4" fill="#2c6f59"/>
+      <rect x="984" y="344" width="94" height="8" rx="4" fill="#9ee8bf"/>
+      <text x="1050" y="384" font-size="14.5" fill="#cbe9da">of $100 budget</text>
+      <text x="1050" y="408" font-size="12" fill="#8cc9aa">Encrypted on device</text>
+    </g>
+
+    <!-- Footer -->
+    <path d="M54 474H1146" stroke="#d5e5db"/>
+    <text x="54" y="505" font-size="14" fill="#436857">Example workspace · Shared bills count once, even when multiple apps depend on the same subscription.</text>
+    <text x="1146" y="505" font-size="14" fill="#436857" text-anchor="end">macOS · Windows · Linux</text>
+  </g>
+</svg>

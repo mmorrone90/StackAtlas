@@ -1,0 +1,71 @@
+{
+  "name": "stackatlas",
+  "productName": "StackAtlas",
+  "version": "0.3.0",
+  "description": "Explore projects, connected services and recurring bills on your desktop",
+  "author": "StackAtlas contributors",
+  "license": "Apache-2.0",
+  "main": "main.cjs",
+  "scripts": {
+    "build": "esbuild src/app.jsx --bundle --minify --outdir=dist --loader:.woff2=file",
+    "start": "npm run build && electron .",
+    "test": "node --test test/*.test.cjs",
+    "audit": "node test/audit.cjs",
+    "package": "npm run build && electron-builder",
+    "test:desktop": "npm run build && node test/desktop.cjs"
+  },
+  "build": {
+    "appId": "org.stackatlas.desktop",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "*.cjs",
+      "src/model.mjs",
+      "index.html",
+      "dist/**",
+      "docs/mark.svg",
+      "docs/Inter-LICENSE.txt",
+      "clients.json"
+    ],
+    "mac": {
+      "target": "zip",
+      "category": "public.app-category.finance",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Office"
+    }
+  },
+  "dependencies": {
+    "imapflow": "^2.15.2",
+    "mailparser": "^3.15.13"
+  },
+  "devDependencies": {
+    "@fontsource-variable/inter": "^6.0.0",
+    "electron": "^42.11.18",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "lucide-react": "^1.96.0",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.6",
+    "simple-icons": "^16.41.0"
+  },
+  "overrides": {
+    "tar": "8.2.1",
+    "minimatch@>=7": "^11.0.8",
+    "semver@>=7": "^7.8.6",
+    "app-builder-lib": {
+      "semver": "7.8.6"
+    }
+  }
+}

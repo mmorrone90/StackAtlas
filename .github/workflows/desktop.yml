@@ -1,0 +1,63 @@
+name: Desktop checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run audit
+      - run: npm test
+      - run: npm run test:desktop
+        if: runner.os != 'Linux'
+      - run: xvfb-run -a npm run test:desktop
+        if: runner.os == 'Linux'
+      - run: npm run build && npx electron-builder --dir --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Smoke test unpacked macOS build
+        if: runner.os == 'macOS'
+        run: |
+          APP=$(find release -maxdepth 3 -name "StackAtlas.app" | head -n 1)
+          test -n "$APP"
+          APP_BUNDLE="$APP" REQUIRE_PUBLIC_CLEAN=1 node test/audit.cjs
+          BINARY="$APP/Contents/MacOS/StackAtlas" node test/desktop.cjs
+      - name: Smoke test unpacked Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Get-ChildItem -Path release -Recurse -Filter "StackAtlas.exe" | Select-Object -First 1
+          if (-not $app) { throw "StackAtlas.exe not found" }
+          $env:APP_BUNDLE = $app.DirectoryName
+          $env:REQUIRE_PUBLIC_CLEAN = "1"
+          node test/audit.cjs
+          $env:BINARY = $app.FullName
+          node test/desktop.cjs
+      - name: Smoke test unpacked Linux build
+        if: runner.os == 'Linux'
+        run: |
+          BIN=$(find release -maxdepth 3 -type f -name "stackatlas" | head -n 1)
+          test -n "$BIN"
+          APP_BUNDLE="$(dirname "$BIN")" REQUIRE_PUBLIC_CLEAN=1 node test/audit.cjs
+          xvfb-run -a env BINARY="$BIN" node test/desktop.cjs
+      - run: npm run package -- --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StackAtlas-${{ runner.os }}
+          path: |
+            release/*.zip
+            release/*.exe
+            release/*.AppImage
+          if-no-files-found: error
