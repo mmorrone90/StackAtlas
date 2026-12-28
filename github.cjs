@@ -42,6 +42,29 @@ const ICON_MIME = {
   webp: "image/webp",
   ico: "image/x-icon",
 };
+const DEFAULT_MAX_IN_FLIGHT = 16;
+
+function createConcurrencyLimiter(maxConcurrent) {
+  const limit = Math.max(1, Number(maxConcurrent) || DEFAULT_MAX_IN_FLIGHT);
+  let active = 0;
+  const queue = [];
+  return function runLimited(fn) {
+    return new Promise((resolve, reject) => {
+      const start = () => {
+        active++;
+        Promise.resolve()
+          .then(fn)
+          .then(resolve, reject)
+          .finally(() => {
+            active--;
+            if (queue.length > 0) queue.shift()();
+          });
+      };
+      if (active < limit) start();
+      else queue.push(start);
+    });
+  };
+}
 
 function client(config = {}, env = process.env) {
   const value = String(env.GITHUB_CLIENT_ID || config.github || "").trim();
@@ -238,7 +261,11 @@ function extractServices(fileName, content, add) {
   }
 }
 
-async function scanDirectoryEntries(base, subPath, entries, token, request, add) {
+async function scanDirectoryEntries(base, subPath, entries, token, request) {
+  const services = [];
+  const collect = (name) => {
+    if (name) services.push(name);
+  };
   let skipped = 0;
   const prefix = subPath ? encodeURIComponent(subPath) + "/" : "";
   const manifests = entries.filter(
@@ -249,7 +276,7 @@ async function scanDirectoryEntries(base, subPath, entries, token, request, add)
       (MANIFEST_RE.test(entry.name) || SAFE_ENV_TEMPLATES.has(entry.name)),
   );
   for (const entry of manifests) {
-    if (MANIFEST_RE.test(entry.name)) add(service(entry.name));
+    if (MANIFEST_RE.test(entry.name)) collect(service(entry.name));
   }
   const filesToRead = manifests
     .filter(
@@ -258,25 +285,35 @@ async function scanDirectoryEntries(base, subPath, entries, token, request, add)
         Number(entry.size || 0) <= 262144,
     )
     .slice(0, 4);
-  for (const entry of filesToRead) {
-    try {
-      const file = await apiJson(
-        base + "/" + prefix + encodeURIComponent(entry.name),
-        token,
-        request,
-      );
-      if (file?.encoding === "base64" && typeof file.content === "string") {
-        const text = Buffer.from(
-          file.content.replace(/\s+/g, ""),
-          "base64",
-        ).toString("utf8");
-        extractServices(entry.name, text, add);
+  const readResults = await Promise.all(
+    filesToRead.map(async (entry) => {
+      try {
+        const file = await apiJson(
+          base + "/" + prefix + encodeURIComponent(entry.name),
+          token,
+          request,
+        );
+        if (file?.encoding === "base64" && typeof file.content === "string") {
+          const text = Buffer.from(
+            file.content.replace(/\s+/g, ""),
+            "base64",
+          ).toString("utf8");
+          return { name: entry.name, text, failed: false };
+        }
+        return { name: entry.name, text: null, failed: false };
+      } catch {
+        return { name: entry.name, text: null, failed: true };
       }
-    } catch {
+    }),
+  );
+  for (const result of readResults) {
+    if (result.failed) {
       skipped++;
+    } else if (result.text !== null) {
+      extractServices(result.name, result.text, collect);
     }
   }
-  return skipped;
+  return { services, skipped };
 }
 
 async function fetchIconEntry(fileUrl, entryName, token, request) {
@@ -316,7 +353,7 @@ function pickIconEntry(entries) {
   return null;
 }
 
-async function findRepoIcon(base, entries, token, request) {
+async function findRepoIcon(base, entries, token, request, fetchDirListing) {
   const rootHit = pickIconEntry(entries);
   if (rootHit) {
     const icon = await fetchIconEntry(
@@ -327,7 +364,7 @@ async function findRepoIcon(base, entries, token, request) {
     );
     if (icon) return icon;
   }
-  const dirs = entries
+  const probeDirs = entries
     .filter(
       (entry) =>
         entry &&
@@ -335,30 +372,11 @@ async function findRepoIcon(base, entries, token, request) {
         typeof entry.name === "string" &&
         ICON_DIRS.has(entry.name.toLowerCase()),
     )
-    .slice(0, 2);
-  for (const dir of dirs) {
-    try {
-      const subEntries = await apiJson(
-        base + "/" + encodeURIComponent(dir.name),
-        token,
-        request,
-      );
-      const hit = pickIconEntry(subEntries);
-      if (hit) {
-        const icon = await fetchIconEntry(
-          base +
-            "/" +
-            encodeURIComponent(dir.name) +
-            "/" +
-            encodeURIComponent(hit.name),
-          hit.name,
-          token,
-          request,
-        );
-        if (icon) return icon;
-      }
-    } catch {}
-  }
+    .slice(0, 2)
+    .map((dir) => ({
+      relPath: dir.name,
+      encodedPath: encodeURIComponent(dir.name),
+    }));
   if (
     entries.some(
       (entry) =>
@@ -368,19 +386,33 @@ async function findRepoIcon(base, entries, token, request) {
         entry.name.toLowerCase() === "src",
     )
   ) {
-    try {
-      const srcApp = await apiJson(base + "/src/app", token, request);
-      const hit = pickIconEntry(srcApp);
-      if (hit) {
-        const icon = await fetchIconEntry(
-          base + "/src/app/" + encodeURIComponent(hit.name),
-          hit.name,
-          token,
-          request,
-        );
-        if (icon) return icon;
+    probeDirs.push({ relPath: "src/app", encodedPath: "src/app" });
+  }
+  if (probeDirs.length === 0) return "";
+  const listings = await Promise.all(
+    probeDirs.map(async (dir) => {
+      try {
+        return await fetchDirListing(dir.relPath);
+      } catch {
+        return null;
       }
-    } catch {}
+    }),
+  );
+  for (let i = 0; i < probeDirs.length; i++) {
+    const hit = pickIconEntry(listings[i]);
+    if (hit) {
+      const icon = await fetchIconEntry(
+        base +
+          "/" +
+          probeDirs[i].encodedPath +
+          "/" +
+          encodeURIComponent(hit.name),
+        hit.name,
+        token,
+        request,
+      );
+      if (icon) return icon;
+    }
   }
   return "";
 }
@@ -407,7 +439,20 @@ async function scanRepoManifests(row, token, request) {
     return { links, icon: "", skipped: 1 };
   }
   if (!Array.isArray(entries)) return { links, icon: "", skipped: 0 };
-  let skipped = await scanDirectoryEntries(base, "", entries, token, request, add);
+
+  const dirCache = new Map();
+  const fetchDirListing = (relPath) => {
+    if (!dirCache.has(relPath)) {
+      const encodedPath = relPath
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/");
+      dirCache.set(relPath, apiJson(base + "/" + encodedPath, token, request));
+    }
+    return dirCache.get(relPath);
+  };
+
+  const rootScanPromise = scanDirectoryEntries(base, "", entries, token, request);
   const subdirs = entries
     .filter(
       (entry) =>
@@ -417,98 +462,154 @@ async function scanRepoManifests(row, token, request) {
         APP_SUBDIRS.has(entry.name.toLowerCase()),
     )
     .slice(0, 2);
-  for (const dir of subdirs) {
+  const subdirPromises = subdirs.map(async (dir) => {
     try {
-      const subEntries = await apiJson(
-        base + "/" + encodeURIComponent(dir.name),
-        token,
-        request,
-      );
+      const subEntries = await fetchDirListing(dir.name);
       if (Array.isArray(subEntries)) {
-        skipped += await scanDirectoryEntries(
+        return await scanDirectoryEntries(
           base,
           dir.name,
           subEntries,
           token,
           request,
-          add,
         );
       }
+      return { services: [], skipped: 0 };
     } catch {
-      skipped++;
+      return { services: [], skipped: 1 };
     }
+  });
+  const iconPromise = findRepoIcon(
+    base,
+    entries,
+    token,
+    request,
+    fetchDirListing,
+  );
+
+  const [rootResult, subdirResults, icon] = await Promise.all([
+    rootScanPromise,
+    Promise.all(subdirPromises),
+    iconPromise,
+  ]);
+
+  let skipped = rootResult.skipped;
+  for (const name of rootResult.services) add(name);
+  for (const sub of subdirResults) {
+    skipped += sub.skipped;
+    for (const name of sub.services) add(name);
   }
-  const icon = await findRepoIcon(base, entries, token, request);
   return { links, icon, skipped };
 }
 
 async function importRepos(token, options = {}, request = fetch) {
   const limit = Number(options.limit) || 200;
   const scanLimit = Number(options.scanLimit) || 80;
-  let email = "";
-  try {
-    const user = await apiJson(API_BASE + "/user", token, request);
-    if (user?.email) email = String(user.email).trim().toLowerCase();
-  } catch {}
-  if (!email) {
+  const maxInFlight = Math.max(
+    1,
+    Number(options.maxInFlight) || DEFAULT_MAX_IN_FLIGHT,
+  );
+  const limitRequest = createConcurrencyLimiter(maxInFlight);
+  const boundedRequest = (url, init) => limitRequest(() => request(url, init));
+
+  const emailPromise = (async () => {
+    let found = "";
     try {
-      const emails = await apiJson(API_BASE + "/user/emails", token, request);
-      const primary = Array.isArray(emails)
-        ? emails.find((e) => e.primary && e.verified) || emails[0]
-        : null;
-      if (primary?.email) email = String(primary.email).trim().toLowerCase();
+      const user = await apiJson(API_BASE + "/user", token, boundedRequest);
+      if (user?.email) found = String(user.email).trim().toLowerCase();
     } catch {}
-  }
+    if (!found) {
+      try {
+        const emails = await apiJson(
+          API_BASE + "/user/emails",
+          token,
+          boundedRequest,
+        );
+        const primary = Array.isArray(emails)
+          ? emails.find((e) => e.primary && e.verified) || emails[0]
+          : null;
+        if (primary?.email) found = String(primary.email).trim().toLowerCase();
+      } catch {}
+    }
+    return found;
+  })();
+
+  // Paginate /user/repos (up to 3 pages of 100).
+  const userReposPromise = (async () => {
+    const collected = [];
+    for (let p = 1; p <= 3; p++) {
+      const rows = await apiJson(
+        API_BASE +
+          `/user/repos?per_page=100&page=${p}&sort=pushed&affiliation=owner,collaborator,organization_member`,
+        token,
+        boundedRequest,
+      );
+      if (!Array.isArray(rows)) {
+        if (p === 1) throw failure("network");
+        break;
+      }
+      collected.push(...rows);
+      if (rows.length < 100) break;
+    }
+    return collected;
+  })();
+
+  // Also fetch repositories from GitHub App installations (private & org repos).
+  const installationsPromise = (async () => {
+    try {
+      const instData = await apiJson(
+        API_BASE + "/user/installations?per_page=100",
+        token,
+        boundedRequest,
+      );
+      const installations = Array.isArray(instData?.installations)
+        ? instData.installations
+        : [];
+      const perInstRepos = await Promise.all(
+        installations.map(async (inst) => {
+          if (!inst?.id) return [];
+          const repos = [];
+          try {
+            for (let p = 1; p <= 2; p++) {
+              const res = await apiJson(
+                API_BASE +
+                  `/user/installations/${encodeURIComponent(inst.id)}/repositories?per_page=100&page=${p}`,
+                token,
+                boundedRequest,
+              );
+              const list = Array.isArray(res?.repositories)
+                ? res.repositories
+                : [];
+              repos.push(...list);
+              if (list.length < 100) break;
+            }
+          } catch {}
+          return repos;
+        }),
+      );
+      return {
+        installCount: installations.length,
+        repos: perInstRepos.flat(),
+      };
+    } catch {
+      return { installCount: 0, repos: [] };
+    }
+  })();
+
+  const [email, userRepos, installResult] = await Promise.all([
+    emailPromise,
+    userReposPromise,
+    installationsPromise,
+  ]);
+  const installCount = installResult.installCount;
 
   const repoMap = new Map();
   const addRepo = (r) => {
     if (r && !r.archived && r.id != null && !repoMap.has(r.id))
       repoMap.set(r.id, r);
   };
-
-  // Paginate /user/repos (up to 3 pages of 100).
-  for (let p = 1; p <= 3; p++) {
-    const rows = await apiJson(
-      API_BASE +
-        `/user/repos?per_page=100&page=${p}&sort=pushed&affiliation=owner,collaborator,organization_member`,
-      token,
-      request,
-    );
-    if (!Array.isArray(rows)) {
-      if (p === 1) throw failure("network");
-      break;
-    }
-    for (const r of rows) addRepo(r);
-    if (rows.length < 100) break;
-  }
-
-  // Also fetch repositories from GitHub App installations (private & org repos).
-  let installCount = 0;
-  try {
-    const instData = await apiJson(
-      API_BASE + "/user/installations?per_page=100",
-      token,
-      request,
-    );
-    const installations = Array.isArray(instData?.installations)
-      ? instData.installations
-      : [];
-    installCount = installations.length;
-    for (const inst of installations) {
-      if (!inst?.id) continue;
-      for (let p = 1; p <= 2; p++) {
-        const res = await apiJson(
-          API_BASE +
-            `/user/installations/${encodeURIComponent(inst.id)}/repositories?per_page=100&page=${p}`,
-          token,
-          request,
-        );
-        const list = Array.isArray(res?.repositories) ? res.repositories : [];
-        for (const r of list) addRepo(r);
-        if (list.length < 100) break;
-      }
-    }
-  } catch {}
+  for (const r of userRepos) addRepo(r);
+  for (const r of installResult.repos) addRepo(r);
 
   const active = [...repoMap.values()]
     .sort((a, b) =>
@@ -535,7 +636,7 @@ async function importRepos(token, options = {}, request = fetch) {
   async function worker() {
     while (cursor < toScan.length) {
       const idx = cursor++;
-      const res = await scanRepoManifests(toScan[idx], token, request);
+      const res = await scanRepoManifests(toScan[idx], token, boundedRequest);
       projects[idx].links = res.links;
       if (res.icon) projects[idx].icon = res.icon;
       skipped += res.skipped;
