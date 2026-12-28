@@ -10,8 +10,16 @@ const receiptSubject = new RegExp(
   [signup, trial, recurring, billing].map((r) => r.source).join("|"),
   "i",
 );
+const MAX_SUBJECT_LEN = 1000;
+function hasTryForFree(s) {
+  const lower = s.toLowerCase();
+  const idx = lower.indexOf("try ");
+  return idx !== -1 && lower.indexOf(" for free", idx + 4) !== -1;
+}
 function classify(subject, body = "") {
-  const text = subject + " " + body.slice(0, 2500);
+  const safeSubject = String(subject || "").slice(0, MAX_SUBJECT_LEN);
+  const safeBody = String(body || "");
+  const text = safeSubject + " " + safeBody.slice(0, 2500);
   const paid =
     /\b(?:payment (?:received|successful|succeeded|confirmed)|charge succeeded|thank you for your payment|amount paid|invoice paid|receipt (?:for|from)|you(?:'ve| have) paid|successfully charged|has been charged|pagamento ricevuto|pagamento confermato|fattura pagata|grazie per il pagamento|paiement re[çc]u|paiement confirm[ée]|facture pay[ée]e|merci pour votre paiement|zahlung erhalten|rechnung bezahlt|vielen dank für ihre zahlung|pago recibido|pago confirmado|factura pagada|gracias por tu pago|fatura paga|betaling ontvangen|factuur betaald)\b/i.test(
       text,
@@ -20,21 +28,22 @@ function classify(subject, body = "") {
     /\b(?:payment (?:failed|declined|unsuccessful)|subscription (?:has been |was |is )?cancell?ed|we couldn'?t process your payment|charge failed|abbonamento (?:annullato|cancellato)|abonnement annul[ée]|abonnement gekündigt|suscripci[oó]n cancelada)\b/i;
   if (
     /cancel(?:led|ed|lation)|failed|past due|refund|declined|budget|usage alert|payment reminder|payment due|expir(?:ed|ing) subscription|upcoming (?:payment|renewal|invoice)|will renew|auto-renew|upcoming charge|annullat[oa]|disdett[ao]|cancellat[oa]|scadut[oa]|pagamento non riuscito|pagamento fallito|annul[ée]|r[ée]sili[ée]|paiement [ée]chou[ée]|[ée]chec de paiement|gekündigt|kündigung|storniert|zahlung fehlgeschlagen|cancelad[oa]|pago fallido|pago rechazado|pagamento recusado|opgezegd|geannuleerd|betaling mislukt|promemoria|erinnerung|rappel|recordatorio|card expired|update payment|action required/i.test(
-      subject,
+      safeSubject,
     )
   )
     return "notice";
-  if (!paid && unpaidNotice.test(body.slice(0, 1200))) return "notice";
+  if (!paid && unpaidNotice.test(safeBody.slice(0, 1200))) return "notice";
   if (
-    /(?:start|claim|try|activate|unlock) (?:a |your )?(?:free )?trial|trial offer|try .* for free/i.test(
-      subject,
-    ) &&
+    (/(?:start|claim|try|activate|unlock) (?:a |your )?(?:free )?trial|trial offer/i.test(
+      safeSubject,
+    ) ||
+      hasTryForFree(safeSubject)) &&
     !paid
   )
     return "notice";
-  if (trial.test(subject) && !paid) return "trial";
-  if (signup.test(subject) && !paid && !billing.test(subject))
-    return trial.test(body.slice(0, 600)) ? "trial" : "signup";
+  if (trial.test(safeSubject) && !paid) return "trial";
+  if (signup.test(safeSubject) && !paid && !billing.test(safeSubject))
+    return trial.test(safeBody.slice(0, 600)) ? "trial" : "signup";
   if (
     /credit(?:s)? (?:purchase|top.up)|auto.recharge|prepaid credits|purchased credits|crediti acquistati|ricarica crediti|cr[ée]dits achet[ée]s|guthaben aufgeladen|cr[ée]ditos comprados|prepaid balance|wallet top-up|add funds/i.test(
       text,
@@ -48,13 +57,13 @@ function classify(subject, body = "") {
       )) &&
     (paid ||
       /receipt|invoice|renewed|payment|fattura|ricevuta|re[çc]u|facture|rechnung|quittung|recibo|fatura|factuur/i.test(
-        subject,
+        safeSubject,
       ))
   )
     return "subscription";
   if (
-    (recurring.test(subject) ||
-      /billing|renewal|charge reminder/i.test(subject)) &&
+    (recurring.test(safeSubject) ||
+      /billing|renewal|charge reminder/i.test(safeSubject)) &&
     !paid
   )
     return "notice";
