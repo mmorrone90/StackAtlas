@@ -58,6 +58,56 @@ export function isRepeatReceipt(bill, bills = []) {
       (b.approved ? b.period !== "once" : true),
   );
 }
+export function buildRepeatReceiptIndex(bills = []) {
+  const byProvider = new Map();
+  for (const b of bills) {
+    if (!b || !isBillable(b)) continue;
+    if (b.approved && b.period === "once") continue;
+    const provider = String(b.provider || "").trim().toLowerCase();
+    const email = String(b.email || "").trim().toLowerCase();
+    if (!provider || !email) continue;
+    let byEmail = byProvider.get(provider);
+    if (!byEmail) {
+      byEmail = new Map();
+      byProvider.set(provider, byEmail);
+    }
+    const entry = byEmail.get(email);
+    if (!entry) {
+      byEmail.set(email, { firstId: b.id, hasMultipleIds: false });
+    } else if (!entry.hasMultipleIds && entry.firstId !== b.id) {
+      entry.hasMultipleIds = true;
+    }
+  }
+  return {
+    has(bill) {
+      if (!bill || bill.approved || !isBillable(bill)) return false;
+      const provider = String(bill.provider || "").trim().toLowerCase();
+      const email = String(bill.email || "").trim().toLowerCase();
+      if (!provider || !email) return false;
+      const entry = byProvider.get(provider)?.get(email);
+      if (!entry) return false;
+      return entry.hasMultipleIds || entry.firstId !== bill.id;
+    },
+  };
+}
+export function totalsByEmail(d) {
+  const totals = new Map();
+  const bills = d?.bills || [];
+  const currency = d?.currency;
+  for (const b of bills) {
+    if (
+      !b.approved ||
+      (b.kind && b.kind !== "subscription") ||
+      b.currency !== currency ||
+      b.period === "once" ||
+      !b.email
+    )
+      continue;
+    const monthly = b.amount / (b.period === "year" ? 12 : 1);
+    totals.set(b.email, (totals.get(b.email) || 0) + monthly);
+  }
+  return totals;
+}
 export function duplicateProjectCandidates(projects = []) {
   const map = new Map();
   for (const p of projects) {
@@ -70,15 +120,25 @@ export function duplicateProjectCandidates(projects = []) {
 }
 function mergeLinks(existing = [], incoming = []) {
   const out = [];
-  for (const l of [...existing, ...incoming]) {
-    if (!l || !l.name) continue;
-    const idx = out.findIndex((x) => x.name === l.name && x.tag === l.tag);
-    if (idx < 0) out.push({ ...l });
-    else {
+  const byName = new Map();
+  const add = (l) => {
+    if (!l || !l.name) return;
+    let byTag = byName.get(l.name);
+    if (!byTag) {
+      byTag = new Map();
+      byName.set(l.name, byTag);
+    }
+    const idx = byTag.get(l.tag);
+    if (idx === undefined) {
+      byTag.set(l.tag, out.length);
+      out.push({ ...l });
+    } else {
       if (l.manual) out[idx].manual = true;
       if (!out[idx].account && l.account) out[idx].account = l.account;
     }
-  }
+  };
+  for (const l of existing) add(l);
+  for (const l of incoming) add(l);
   return out;
 }
 export function mergeProjects(d, targetId, sourceId) {
@@ -214,32 +274,262 @@ export function total(d, p, provider, exclusive = false) {
     );
   }, 0);
 }
+export function buildWorkspaceIndex(d) {
+  const projects = d?.projects || [];
+  const bills = d?.bills || [];
+  const currency = d?.currency;
+
+  const projectIndexById = new Map();
+  const serviceSetByProjectId = new Map();
+  const linkAccountsByProjectId = new Map();
+  const serviceLinkAccountsByProject = new Map();
+  const billEmailsByProjectId = new Map();
+  const billEmailsByProjectService = new Map();
+  const projectSummaryById = new Map();
+
+  for (let idx = 0; idx < projects.length; idx++) {
+    const p = projects[idx];
+    if (!projectIndexById.has(p.id)) projectIndexById.set(p.id, idx);
+    const serviceSet = new Set();
+    const linkAccts = [];
+    const svcLinkAccts = new Map();
+    for (const l of p.links || []) {
+      serviceSet.add(l.name);
+      if (l.account) {
+        linkAccts.push(l.account);
+        let acctSet = svcLinkAccts.get(l.name);
+        if (!acctSet) {
+          acctSet = new Set();
+          svcLinkAccts.set(l.name, acctSet);
+        }
+        acctSet.add(l.account);
+      }
+    }
+    serviceSetByProjectId.set(p.id, serviceSet);
+    linkAccountsByProjectId.set(p.id, linkAccts);
+    serviceLinkAccountsByProject.set(p.id, svcLinkAccts);
+    billEmailsByProjectId.set(p.id, []);
+    billEmailsByProjectService.set(p.id, new Map());
+    projectSummaryById.set(p.id, {
+      hasApprovedCost: false,
+      monthlyTotal: 0,
+      exclusiveMonthlyTotal: 0,
+      hasPendingBill: false,
+      approvedServices: new Set(),
+      monthlyByService: new Map(),
+    });
+  }
+
+  const providerEmails = new Map();
+  const pendingBillProviders = new Set();
+  let monthlyTotal = 0;
+
+  for (const b of bills) {
+    if (b.provider && b.email) {
+      let emails = providerEmails.get(b.provider);
+      if (!emails) {
+        emails = new Set();
+        providerEmails.set(b.provider, emails);
+      }
+      emails.add(b.email);
+    }
+
+    if (!b.approved && isBillable(b)) {
+      pendingBillProviders.add(b.provider);
+    }
+
+    const isApprovedRecurringInCurrency =
+      Boolean(b.approved) && b.period !== "once" && b.currency === currency;
+    const isCountedSubscription =
+      isApprovedRecurringInCurrency && (!b.kind || b.kind === "subscription");
+    const billMonthly = isCountedSubscription
+      ? b.amount / (b.period === "year" ? 12 : 1)
+      : 0;
+    if (isCountedSubscription) monthlyTotal += billMonthly;
+
+    const rawPids = b.projectIds;
+    if (!rawPids || !rawPids.length) continue;
+    const pids = rawPids.length === 1 ? rawPids : unique(rawPids);
+    const share = isCountedSubscription ? billMonthly / rawPids.length : 0;
+    const isExclusive = isCountedSubscription && rawPids.length === 1;
+    const addsService = Boolean(b.approved) && b.kind !== "notice";
+
+    for (const pid of pids) {
+      const summary = projectSummaryById.get(pid);
+      if (!summary) continue;
+
+      if (addsService) {
+        serviceSetByProjectId.get(pid).add(b.provider);
+      }
+
+      if (b.email) {
+        billEmailsByProjectId.get(pid).push(b.email);
+        if (b.provider) {
+          const bySvc = billEmailsByProjectService.get(pid);
+          let list = bySvc.get(b.provider);
+          if (!list) {
+            list = [];
+            bySvc.set(b.provider, list);
+          }
+          list.push(b.email);
+        }
+      }
+
+      if (isApprovedRecurringInCurrency) {
+        summary.hasApprovedCost = true;
+        summary.approvedServices.add(b.provider);
+      }
+
+      if (isCountedSubscription) {
+        summary.monthlyTotal += share;
+        if (isExclusive) summary.exclusiveMonthlyTotal += billMonthly;
+        summary.monthlyByService.set(
+          b.provider,
+          (summary.monthlyByService.get(b.provider) || 0) + share,
+        );
+      }
+    }
+  }
+
+  const providerHintByService = new Map();
+  for (const [provider, emails] of providerEmails) {
+    if (emails.size === 1) {
+      for (const only of emails) providerHintByService.set(provider, only);
+    }
+  }
+
+  const servicesByProjectId = new Map();
+  const projectsByService = new Map();
+  const accountsByProjectId = new Map();
+  const serviceAccountsByProject = new Map();
+  const searchTextByProjectId = new Map();
+
+  for (const p of projects) {
+    const pServices = [...serviceSetByProjectId.get(p.id)];
+    servicesByProjectId.set(p.id, pServices);
+
+    const summary = projectSummaryById.get(p.id);
+    const svcLinkAccts = serviceLinkAccountsByProject.get(p.id);
+    const svcBillEmails = billEmailsByProjectService.get(p.id);
+    const svcAcctsMap = new Map();
+
+    for (const svc of pServices) {
+      let svcProjects = projectsByService.get(svc);
+      if (!svcProjects) {
+        svcProjects = [];
+        projectsByService.set(svc, svcProjects);
+      }
+      svcProjects.push(p);
+
+      if (!summary.hasPendingBill && pendingBillProviders.has(svc)) {
+        summary.hasPendingBill = true;
+      }
+
+      const linkSet = svcLinkAccts.get(svc);
+      const billList = svcBillEmails.get(svc);
+      const accounts =
+        linkSet || billList
+          ? unique([...(linkSet || []), ...(billList || [])])
+          : [];
+      const hint = accounts.length ? "" : providerHintByService.get(svc) || "";
+      svcAcctsMap.set(svc, { accounts, hint });
+    }
+    serviceAccountsByProject.set(p.id, svcAcctsMap);
+
+    const pAccounts = unique(
+      [
+        p.email,
+        ...linkAccountsByProjectId.get(p.id),
+        ...billEmailsByProjectId.get(p.id),
+      ].filter(Boolean),
+    );
+    accountsByProjectId.set(p.id, pAccounts);
+
+    searchTextByProjectId.set(
+      p.id,
+      [p.name, p.email, ...pServices, ...pAccounts]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase(),
+    );
+  }
+
+  return {
+    projectIndexById,
+    servicesByProjectId,
+    projectsByService,
+    accountsByProjectId,
+    serviceAccountsByProject,
+    providerHintByService,
+    pendingBillProviders,
+    projectSummaryById,
+    searchTextByProjectId,
+    monthlyTotal,
+  };
+}
 export function merge(d, result, source, email) {
   const projects = [...d.projects],
     bills = [...d.bills];
+  const projectIndexById = new Map();
+  const projectSlugBuckets = source ? new Map() : null;
+  for (let idx = 0; idx < projects.length; idx++) {
+    const x = projects[idx];
+    if (!projectIndexById.has(x.id)) projectIndexById.set(x.id, idx);
+    if (projectSlugBuckets) {
+      const s = slug(x.name);
+      if (s) {
+        let bucket = projectSlugBuckets.get(s);
+        if (!bucket) {
+          bucket = [];
+          projectSlugBuckets.set(s, bucket);
+        }
+        bucket.push(idx);
+      }
+    }
+  }
   for (const p of result.projects || []) {
     const incomingSources = unique([
       ...(p.sources || []),
       ...(source ? [source] : []),
     ]);
-    let i = projects.findIndex((x) => x.id === p.id);
-    if (i < 0 && source) {
-      const s = slug(p.name);
-      if (s) {
-        const matches = projects
-          .map((x, idx) => ({ x, idx }))
-          .filter(
-            ({ x }) =>
-              slug(x.name) === s && !(x.sources || []).includes(source),
-          );
-        if (matches.length === 1) i = matches[0].idx;
+    let i = projectIndexById.has(p.id) ? projectIndexById.get(p.id) : -1;
+    let pSlug = "";
+    if (i < 0 && projectSlugBuckets) {
+      pSlug = slug(p.name);
+      if (pSlug) {
+        const bucket = projectSlugBuckets.get(pSlug);
+        if (bucket) {
+          let matchIdx = -1;
+          let matchCount = 0;
+          for (const idx of bucket) {
+            if (!(projects[idx].sources || []).includes(source)) {
+              matchIdx = idx;
+              matchCount++;
+              if (matchCount > 1) break;
+            }
+          }
+          if (matchCount === 1) i = matchIdx;
+        }
       }
     }
-    if (i < 0)
+    if (i < 0) {
+      const idx = projects.length;
       projects.push(
         incomingSources.length ? { ...p, sources: incomingSources } : p,
       );
-    else {
+      if (!projectIndexById.has(p.id)) projectIndexById.set(p.id, idx);
+      if (projectSlugBuckets) {
+        const s = pSlug || slug(p.name);
+        if (s) {
+          let bucket = projectSlugBuckets.get(s);
+          if (!bucket) {
+            bucket = [];
+            projectSlugBuckets.set(s, bucket);
+          }
+          bucket.push(idx);
+        }
+      }
+    } else {
       const existing = projects[i];
       const mergedSources = unique([
         ...(existing.sources || []),
@@ -262,10 +552,17 @@ export function merge(d, result, source, email) {
       };
     }
   }
+  const ignoredSet = new Set(d.ignored || []);
+  const billIndexById = new Map();
+  for (let idx = 0; idx < bills.length; idx++) {
+    const x = bills[idx];
+    if (!billIndexById.has(x.id)) billIndexById.set(x.id, idx);
+  }
   for (const b of result.bills || []) {
-    if (d.ignored.includes(b.id)) continue;
-    const idx = bills.findIndex((x) => x.id === b.id);
+    if (ignoredSet.has(b.id)) continue;
+    const idx = billIndexById.has(b.id) ? billIndexById.get(b.id) : -1;
     if (idx < 0) {
+      billIndexById.set(b.id, bills.length);
       bills.push(b);
     } else if (!bills[idx].approved) {
       const existing = bills[idx];
