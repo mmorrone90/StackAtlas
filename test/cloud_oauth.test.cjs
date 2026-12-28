@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const net = require("node:net");
 const cloudOAuth = require("../cloud_oauth.cjs");
 
 test("providers reads public client IDs from env or config without secrets", () => {
@@ -96,4 +97,60 @@ test("handles access_denied and abort cleanly", async () => {
     cloudOAuth.authorize(p, async () => ctrl.abort(), fetch, ctrl.signal),
     { code: "cancelled" },
   );
+});
+
+test("rejects malformed callback request-target with 400 and still completes valid callback", async () => {
+  const p = {
+    id: "pub",
+    port: 0,
+    callbackPath: "/callback",
+    auth: "https://api.supabase.com/v1/oauth/authorize",
+    token: "https://api.supabase.com/v1/oauth/token",
+  };
+  const sendRaw = (port, requestLine) =>
+    new Promise((resolve, reject) => {
+      let data = "";
+      const sock = net.connect({ host: "127.0.0.1", port }, () => {
+        sock.write(
+          `${requestLine} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`,
+        );
+      });
+      sock.on("data", (chunk) => {
+        data += chunk.toString("utf8");
+      });
+      sock.on("end", () => resolve(data));
+      sock.on("error", reject);
+    });
+
+  const open = async (url) => {
+    const u = new URL(url);
+    const back = new URL(u.searchParams.get("redirect_uri"));
+    const port = Number(back.port);
+
+    const malformedRes = await sendRaw(port, "GET //:80");
+    assert.match(malformedRes, /^HTTP\/1\.1 400\b/);
+
+    const wrongPathRes = await sendRaw(
+      port,
+      `GET /other?state=${encodeURIComponent(u.searchParams.get("state"))}`,
+    );
+    assert.match(wrongPathRes, /^HTTP\/1\.1 400\b/);
+
+    back.searchParams.set("code", "valid-code-456");
+    back.searchParams.set("state", u.searchParams.get("state"));
+    assert.equal((await fetch(back)).status, 200);
+  };
+
+  const request = async (url, opts) => {
+    assert.equal(url, p.token);
+    assert.equal(opts.body.get("code"), "valid-code-456");
+    return Response.json({
+      access_token: "tok-after-malformed",
+      refresh_token: "ref-after-malformed",
+    });
+  };
+
+  const grant = await cloudOAuth.authorizeGrant(p, open, request);
+  assert.equal(grant.accessToken, "tok-after-malformed");
+  assert.equal(grant.refreshToken, "ref-after-malformed");
 });
