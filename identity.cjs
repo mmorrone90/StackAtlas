@@ -5,9 +5,11 @@ const path = require("node:path");
 const ms = "https://login.microsoftonline.com/common/oauth2/v2.0/";
 const googleBase = "https://gmail.googleapis.com/gmail/v1/users/me";
 const graph = "https://graph.microsoft.com/v1.0/me";
-function providers(env = process.env) {
-  const file = path.join(__dirname, "clients.json");
-  const config = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+function providers(env = process.env, config = null) {
+  if (!config) {
+    const file = path.join(__dirname, "clients.json");
+    config = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  }
   const google = env.GOOGLE_CLIENT_ID || config.google;
   const secret = env.GOOGLE_CLIENT_SECRET || config.googleDesktopSecret;
   const microsoft = env.MICROSOFT_CLIENT_ID || config.microsoft;
