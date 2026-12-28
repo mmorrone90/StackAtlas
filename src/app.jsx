@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useId, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Network,
@@ -69,6 +69,18 @@ import {
   stripFingerprints,
 } from "./model.mjs";
 import { Logo } from "./logos.jsx";
+import {
+  LiveAnnouncerProvider,
+  LiveAnnouncerRegions,
+  useAnnounce,
+  useDialogLiveRegions,
+} from "./live-announcer.jsx";
+import {
+  FormField,
+  FieldGroup,
+  emptyValidation,
+  focusFirstInvalid,
+} from "./form-fields.jsx";
 const api = window.atlas;
 const pages = {
   Map: Network,
@@ -78,14 +90,14 @@ const pages = {
 };
 const colors = ["#08604c", "#7962ae", "#c46b42", "#386a9d", "#ae5271"];
 const iconColors = [
-  "#08604c",
-  "#7962ae",
-  "#c46b42",
-  "#386a9d",
-  "#ae5271",
-  "#2563eb",
-  "#b45309",
-  "#374151",
+  { hex: "#08604c", label: "Pine green" },
+  { hex: "#7962ae", label: "Lavender purple" },
+  { hex: "#c46b42", label: "Terracotta" },
+  { hex: "#386a9d", label: "Steel blue" },
+  { hex: "#ae5271", label: "Berry rose" },
+  { hex: "#2563eb", label: "Royal blue" },
+  { hex: "#b45309", label: "Amber" },
+  { hex: "#374151", label: "Charcoal" },
 ];
 const iconPresets = {
   flower: Flower2,
@@ -123,15 +135,103 @@ function ProjectIcon({ i = 0, p, big }) {
     </span>
   );
 }
+function useFocusFallback() {
+  return useCallback((getTarget) => {
+    requestAnimationFrame(() => {
+      const target = typeof getTarget === "function" ? getTarget() : getTarget;
+      if (target && target.isConnected && typeof target.focus === "function") {
+        target.focus();
+      }
+    });
+  }, []);
+}
+function ToggleChipGroup({ label, className = "chips", items = [], children }) {
+  return (
+    <div className={className} role="group" aria-label={label}>
+      {items.map((item) => (
+        <button
+          key={item.key}
+          type="button"
+          className={item.className || (item.pressed ? "active" : "white")}
+          aria-pressed={Boolean(item.pressed)}
+          aria-label={item.ariaLabel}
+          onClick={item.onClick}
+        >
+          {item.content}
+        </button>
+      ))}
+      {children}
+    </div>
+  );
+}
+function ColorSwatchPicker({
+  label = "Project icon colors",
+  colors: palette = iconColors,
+  selectedHex,
+  disabled = false,
+  onSelect,
+}) {
+  return (
+    <div className="colorSwatches" role="group" aria-label={label}>
+      {palette.map(({ hex, label: colorLabel }) => {
+        const picked = !disabled && selectedHex === hex;
+        return (
+          <button
+            type="button"
+            key={hex}
+            aria-label={colorLabel}
+            aria-pressed={picked}
+            className={"swatch" + (picked ? " picked" : "")}
+            style={{ background: hex }}
+            onClick={() => onSelect(hex)}
+          />
+        );
+      })}
+    </div>
+  );
+}
+function RemovableChip({ label, onRemove }) {
+  return (
+    <button
+      type="button"
+      className="white"
+      aria-label={"Remove " + label}
+      onClick={onRemove}
+    >
+      {label}
+      <X aria-hidden="true" />
+    </button>
+  );
+}
+function ConnectionRowActions({ target, actions }) {
+  return (
+    <>
+      {actions.map((act) => (
+        <button
+          key={act.key}
+          type="button"
+          disabled={act.disabled}
+          aria-label={act.ariaLabel || `${act.label} ${target}`}
+          onClick={act.onClick}
+        >
+          {act.label}
+        </button>
+      ))}
+    </>
+  );
+}
 function Dialog({ title, close, children }) {
   const dialog = useRef();
+  const titleId = useId();
+  const { polite, assertive } = useDialogLiveRegions();
   useEffect(() => {
-    dialog.current.showModal();
+    const el = dialog.current;
+    if (el && !el.open) el.showModal();
   }, []);
   return (
     <dialog
       ref={dialog}
-      aria-label={title}
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -142,13 +242,14 @@ function Dialog({ title, close, children }) {
     >
       <section>
         <header>
-          <h2>{title}</h2>
-          <button aria-label="Close" onClick={close}>
-            <X />
+          <h2 id={titleId}>{title}</h2>
+          <button type="button" aria-label="Close" onClick={close}>
+            <X aria-hidden="true" />
           </button>
         </header>
         {children}
       </section>
+      <LiveAnnouncerRegions polite={polite} assertive={assertive} />
     </dialog>
   );
 }
@@ -162,6 +263,7 @@ function MapView({
   money,
   pendingCount = 0,
   openBills,
+  headingRef,
 }) {
   const [zoom, setZoom] = useState(1),
     [page, setPage] = useState(0);
@@ -192,9 +294,9 @@ function MapView({
   return (
     <div className="canvas">
       <div className="mapHead">
-        <span>
-          <Network /> Project map
-        </span>
+        <h1 className="mapTitle" ref={headingRef} tabIndex={-1}>
+          <Network aria-hidden="true" /> Project map
+        </h1>
         <div className="mapActions">
           {pendingCount > 0 && !hasApprovedCost && openBills && (
             <button type="button" className="white" onClick={openBills}>
@@ -243,7 +345,7 @@ function MapView({
                   " " +
                   y * 6
                 }
-                stroke={shared ? "#519f85" : "#a5bdb1"}
+                stroke={shared ? "var(--edge-shared)" : "var(--edge-connected)"}
                 strokeWidth="1.7"
                 strokeDasharray={shared ? "6 5" : ""}
                 fill="none"
@@ -328,7 +430,12 @@ function MapView({
                         : "Account not set"}
                   </small>
                 </span>
-                {shared && <Link2 size={14} />}
+                {shared && (
+                  <>
+                    <Link2 size={14} aria-hidden="true" />
+                    <span className="sr-only">, Shared service</span>
+                  </>
+                )}
               </button>
             );
           })}
@@ -366,7 +473,12 @@ function MapView({
           >
             <Minus />
           </button>
-          <button onClick={() => setZoom(1)} title="Reset zoom">
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            title="Reset zoom"
+            aria-label={Math.round(zoom * 100) + "%, reset zoom to 100%"}
+          >
             {Math.round(zoom * 100)}%
           </button>
           <button
@@ -404,16 +516,56 @@ const activity = (b) =>
   b.kind || (b.period === "once" ? "purchase" : "subscription");
 const nonbill = (b) => ["signup", "trial", "notice"].includes(activity(b));
 function App({ cfg }) {
+  const announce = useAnnounce();
+  const scheduleFocus = useFocusFallback();
   const [address, enter] = useState(""),
     [found, detect] = useState(null),
+    [lookupError, setLookupError] = useState(""),
     [category, choose] = useState("");
   const lookup = useRef(0);
+  const lookupInputRef = useRef(null);
   async function findProvider(e) {
     e.preventDefault();
+    const trimmed = address.trim();
+    if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      const msg = "Enter a valid email address.";
+      setLookupError(msg);
+      detect({ invalid: true });
+      announce(msg, { politeness: "assertive", key: "provider-lookup" });
+      scheduleFocus(() => lookupInputRef.current);
+      return;
+    }
+    setLookupError("");
     const n = ++lookup.current;
     detect({ checking: true });
-    const result = await api.detect(address.trim());
-    if (n === lookup.current) detect(result);
+    announce("Checking email provider…", {
+      politeness: "polite",
+      key: "provider-lookup",
+    });
+    const result = await api.detect(trimmed);
+    if (n === lookup.current) {
+      detect(result);
+      if (result?.provider) {
+        const label =
+          result.provider === "Zoho Europe"
+            ? "Zoho Mail Europe"
+            : result.provider;
+        announce("Detected email provider: " + label + ".", {
+          politeness: "polite",
+          key: "provider-lookup",
+        });
+      } else if (result?.invalid) {
+        const msg = "Enter a valid email address.";
+        setLookupError(msg);
+        announce(msg, { politeness: "assertive", key: "provider-lookup" });
+        scheduleFocus(() => lookupInputRef.current);
+      } else {
+        announce(
+          "Provider unclear. Choose a provider or import messages.",
+          { politeness: "polite", key: "provider-lookup" },
+        );
+      }
+    }
   }
 
   const [real, setReal] = useState(cfg.data || empty()),
@@ -425,7 +577,22 @@ function App({ cfg }) {
     [form, set] = useState({}),
     [busy, wait] = useState(false),
     [msg, tell] = useState(""),
-    [err, error] = useState("");
+    [validation, setValidation] = useState(emptyValidation);
+  const err = validation.formError;
+  const fieldErrors = validation.fieldErrors;
+  const triggerRef = useRef(null);
+  const pendingFocusRef = useRef(null);
+  const prevModalRef = useRef("");
+  const mainRef = useRef(null);
+  const viewHeadingRef = useRef(null);
+  const sideSearchRef = useRef(null);
+  const projectsSearchRef = useRef(null);
+  const serviceAcctRef = useRef(null);
+  const linkServiceRef = useRef(null);
+  const customServiceRef = useRef(null);
+  const serviceChipsRef = useRef(null);
+  const modalFormRef = useRef(null);
+  const uploadHintId = useId();
   const [inbox, setInbox] = useState(cfg.inbox);
   const [servicesState, setServicesState] = useState(
     cfg.services || { secure: false, accounts: [] },
@@ -578,9 +745,39 @@ function App({ cfg }) {
       return currency + " " + value.toFixed(2);
     }
   };
-  const update = (patch) => set({ ...form, ...patch });
+  const error = useCallback(
+    (message = "", nextFieldErrors = {}) => {
+      setValidation({ formError: message || "", fieldErrors: nextFieldErrors });
+      const firstFieldErr = Object.values(nextFieldErrors).find(Boolean);
+      const spoken = message || firstFieldErr;
+      if (spoken) {
+        announce(spoken, { politeness: "assertive", key: "modal-error" });
+      }
+      if (firstFieldErr) {
+        focusFirstInvalid(modalFormRef.current, nextFieldErrors);
+      }
+    },
+    [announce],
+  );
+  const update = (patch) => {
+    set((prev) => ({ ...prev, ...patch }));
+    const keys = Object.keys(patch);
+    if (keys.some((k) => validation.fieldErrors[k])) {
+      setValidation((prev) => {
+        const nextErrors = { ...prev.fieldErrors };
+        for (const k of keys) delete nextErrors[k];
+        return { ...prev, fieldErrors: nextErrors };
+      });
+    }
+  };
   function open(name, obj = {}) {
-    error("");
+    if (!modal) {
+      triggerRef.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    }
+    setValidation(emptyValidation());
     set(obj);
     show(name);
   }
@@ -590,11 +787,155 @@ function App({ cfg }) {
       set({});
     }
   }
+  useEffect(() => {
+    if (prevModalRef.current && !modal) {
+      const pendingFn = pendingFocusRef.current;
+      pendingFocusRef.current = null;
+      const savedTrigger = triggerRef.current;
+      triggerRef.current = null;
+      const resolveTarget = () => {
+        if (pendingFn) {
+          const dest = pendingFn();
+          if (dest && dest.isConnected) return dest;
+        }
+        if (savedTrigger && savedTrigger.isConnected) return savedTrigger;
+        return (
+          document.querySelector(".center") ||
+          viewHeadingRef.current ||
+          mainRef.current
+        );
+      };
+      const target = resolveTarget();
+      if (target && target.isConnected && typeof target.focus === "function") {
+        target.focus();
+      } else {
+        scheduleFocus(resolveTarget);
+      }
+    }
+    prevModalRef.current = modal;
+  }, [modal, scheduleFocus]);
+  const focusViewAnchor = useCallback(
+    () =>
+      document.querySelector(".center") ||
+      viewHeadingRef.current ||
+      mainRef.current,
+    [],
+  );
+  function goWithFocus(targetPage) {
+    go(targetPage);
+    if (modal) {
+      pendingFocusRef.current = () => viewHeadingRef.current || mainRef.current;
+      close();
+    } else {
+      scheduleFocus(() => viewHeadingRef.current || mainRef.current);
+    }
+  }
   function notice(s) {
     tell(s);
+    if (s) announce(s, { politeness: "polite", key: "notice" });
     clearTimeout(window.note);
     window.note = setTimeout(() => tell(""), 5200);
   }
+  const prevQueryRef = useRef("");
+  useEffect(() => {
+    const trimmed = projectQuery.trim();
+    if (trimmed) {
+      const text = filteredProjects.length
+        ? `Showing ${filteredProjects.length} of ${ps.length} projects.`
+        : "No matching projects.";
+      announce(text, {
+        politeness: "polite",
+        debounceMs: 400,
+        key: "project-search",
+      });
+    } else if (prevQueryRef.current) {
+      announce(`Showing all ${ps.length} projects.`, {
+        politeness: "polite",
+        debounceMs: 350,
+        key: "project-search",
+      });
+    }
+    prevQueryRef.current = trimmed;
+  }, [projectQuery, filteredProjects.length, ps.length, announce]);
+  const billsFilterInitRef = useRef(true);
+  useEffect(() => {
+    if (page !== "Bills") {
+      billsFilterInitRef.current = true;
+      return;
+    }
+    if (billsFilterInitRef.current) {
+      billsFilterInitRef.current = false;
+      return;
+    }
+    const unapproved = visible.filter((b) => !b.approved).length;
+    const text = !visible.length
+      ? "No matching activity yet."
+      : unapproved > 0
+        ? `Review ${unapproved} items. ${visible.length} matching activity items.`
+        : `${visible.length} matching activity items.`;
+    announce(text, {
+      politeness: "polite",
+      debounceMs: 350,
+      key: "bills-filter",
+    });
+  }, [page, category, filter, grouped, visible.length, announce]);
+  useEffect(() => {
+    if (busy && modal) {
+      announce("Scanning… Keep StackAtlas open.", {
+        politeness: "polite",
+        key: "modal-busy",
+      });
+    }
+  }, [busy, modal, announce]);
+  useEffect(() => {
+    if (inbox.connecting) {
+      announce("Finish signing in in your browser.", {
+        politeness: "polite",
+        key: "inbox-connecting",
+      });
+    }
+  }, [inbox.connecting, announce]);
+  useEffect(() => {
+    if (gh.status === "pending") {
+      announce(
+        "GitHub code ready and copied to clipboard. Paste it on GitHub and click Authorize.",
+        { politeness: "polite", key: "gh-status" },
+      );
+    } else if (gh.status === "scanning") {
+      announce(
+        "Importing repositories and detecting services from GitHub…",
+        { politeness: "polite", key: "gh-status" },
+      );
+    }
+  }, [gh.status, announce]);
+  useEffect(() => {
+    if (cloudBusy) {
+      announce(`Finish signing in to ${cloudBusy} in your browser.`, {
+        politeness: "polite",
+        key: "cloud-busy",
+      });
+    }
+  }, [cloudBusy, announce]);
+  const hasDuplicatePlanWarning =
+    ["Review activity", "Add bill"].includes(modal) &&
+    !nonbill(form) &&
+    !form.approved &&
+    Boolean(form.email) &&
+    d.bills.some(
+      (b) =>
+        b.approved &&
+        b.provider === form.provider &&
+        b.email === form.email &&
+        b.period !== "once",
+    );
+  useEffect(() => {
+    if (hasDuplicatePlanWarning) {
+      announce(
+        `A recurring plan for ${form.provider} is already linked to this inbox.`,
+        { politeness: "assertive", key: "duplicate-plan" },
+      );
+    }
+  }, [hasDuplicatePlanWarning, form.provider, announce]);
   function save(next, actual = false) {
     if (demo && !actual) {
       setExample(next);
@@ -616,7 +957,12 @@ function App({ cfg }) {
   function pick(project) {
     select(project.id);
     go("Map");
-    close();
+    if (modal) {
+      pendingFocusRef.current = focusViewAnchor;
+      close();
+    } else {
+      scheduleFocus(focusViewAnchor);
+    }
   }
   function project(x) {
     setCustomService("");
@@ -756,53 +1102,101 @@ function App({ cfg }) {
     type = "text",
     required = false,
     placeholder = "",
+    autoComplete = type === "email" ? "email" : "off",
+    hint = "",
   ) => (
-    <label>
-      {label}
-      <input
-        required={required}
-        type={type}
-        value={form[key] ?? ""}
-        min={type === "number" ? 0 : undefined}
-        step="any"
-        maxLength={type === "password" ? 4096 : 140}
-        placeholder={placeholder}
-        autoComplete="off"
-        onChange={(e) => update({ [key]: e.target.value })}
-      />
-    </label>
+    <FormField
+      label={label}
+      fieldKey={key}
+      required={required}
+      hint={hint}
+      error={fieldErrors[key]}
+    >
+      {(controlProps) => (
+        <input
+          {...controlProps}
+          type={type}
+          value={form[key] ?? ""}
+          min={type === "number" ? 0 : undefined}
+          step="any"
+          maxLength={type === "password" ? 4096 : 140}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          onChange={(e) => update({ [key]: e.target.value })}
+        />
+      )}
+    </FormField>
   );
-  const dropdown = (label, key, opts) => (
-    <label>
-      {label}
-      <select
-        value={form[key]}
-        onChange={(e) => update({ [key]: e.target.value, token: "" })}
-      >
-        {opts.map((x) => (
-          <option key={x} value={x}>
-            {x === "Files"
-              ? "Email files (.eml or .mbox)"
-              : x === "Google"
-                ? "Gmail via browser"
-                : x === "Gmail"
-                  ? "Gmail with app password"
-                  : x}
-          </option>
-        ))}
-      </select>
-    </label>
+  const dropdown = (label, key, opts, required = false) => (
+    <FormField
+      label={label}
+      fieldKey={key}
+      required={required}
+      error={fieldErrors[key]}
+    >
+      {(controlProps) => (
+        <select
+          {...controlProps}
+          value={form[key]}
+          onChange={(e) => update({ [key]: e.target.value, token: "" })}
+        >
+          {opts.map((x) => (
+            <option key={x} value={x}>
+              {x === "Files"
+                ? "Email files (.eml or .mbox)"
+                : x === "Google"
+                  ? "Gmail via browser"
+                  : x === "Gmail"
+                    ? "Gmail with app password"
+                    : x}
+            </option>
+          ))}
+        </select>
+      )}
+    </FormField>
   );
 
-  async function action(action, key) {
-    const reply = await api.account({ action, key });
-    if (reply?.error) notice("Could not update the inbox. Please try again.");
-    else if (action === "disconnect") close();
+  async function action(act, key, targetLabel = "", announceBatch = true) {
+    const label = targetLabel ? ` ${targetLabel}` : "";
+    if (announceBatch && act !== "disconnect") {
+      const verb =
+        act === "sync"
+          ? `Syncing${label}…`
+          : act === "rescan"
+            ? `Re-scanning last 90 days for${label}…`
+            : act === "pause"
+              ? `Updated pause state for${label}.`
+              : act === "syncAll"
+                ? "Syncing connected inboxes…"
+                : "";
+      if (verb) announce(verb, { politeness: "polite", key: "conn-status" });
+    }
+    const reply = await api.account({ action: act, key });
+    if (reply?.error) {
+      const errMsg = "Could not update the inbox. Please try again.";
+      notice(errMsg);
+      announce(errMsg, { politeness: "assertive", key: "conn-error" });
+    } else if (act === "disconnect") close();
   }
-  async function serviceAction(action, key) {
-    const reply = await api.serviceAction({ action, key });
-    if (reply?.error) notice("Could not update the service. Please try again.");
-    else if (action === "disconnect") close();
+  async function serviceAction(act, key, targetLabel = "", announceBatch = true) {
+    const label = targetLabel ? ` ${targetLabel}` : "";
+    if (announceBatch && act !== "disconnect") {
+      const verb =
+        act === "sync"
+          ? `Syncing${label}…`
+          : act === "pause"
+            ? `Updated pause state for${label}.`
+            : act === "syncAll"
+              ? "Syncing connected services…"
+              : "";
+      if (verb) announce(verb, { politeness: "polite", key: "conn-status" });
+    }
+    const reply = await api.serviceAction({ action: act, key });
+    if (reply?.error) {
+      const errMsg = "Could not update the service. Please try again.";
+      notice(errMsg);
+      announce(errMsg, { politeness: "assertive", key: "conn-error" });
+    } else if (act === "disconnect") close();
   }
   async function connect(provider, email = "") {
     if (demo) {
@@ -827,33 +1221,41 @@ function App({ cfg }) {
   };
   const providerButtons = (
     <>
-      <form onSubmit={findProvider} className="lookup">
-        <label>
-          Email address
-          <input
-            required
-            type="email"
-            autoComplete="email"
-            placeholder="you@company.com"
-            value={address}
-            onChange={(e) => {
-              lookup.current++;
-              enter(e.target.value);
-              detect(null);
-            }}
-          />
-        </label>
+      <form onSubmit={findProvider} className="lookup" noValidate>
+        <FormField
+          label="Email address"
+          fieldKey="lookupEmail"
+          required
+          error={lookupError}
+        >
+          {(controlProps) => (
+            <input
+              {...controlProps}
+              ref={lookupInputRef}
+              type="email"
+              autoComplete="email"
+              placeholder="you@company.com"
+              value={address}
+              onChange={(e) => {
+                lookup.current++;
+                enter(e.target.value);
+                detect(null);
+                if (lookupError) setLookupError("");
+              }}
+            />
+          )}
+        </FormField>
         <button
           className="primary"
           disabled={found?.checking || inbox.connecting}
         >
           {found?.checking ? "Checking…" : "Find provider"}
-          <ArrowRight />
+          <ArrowRight aria-hidden="true" />
         </button>
       </form>
       <small>Only the domain after @ is used for the mail lookup.</small>
       {found && !found.checking ? (
-        <div className="result" role="status">
+        <div className="result">
           <span className="resultBrand">
             {detected && <Logo name={detected} />}
             <span>
@@ -983,7 +1385,7 @@ function App({ cfg }) {
   const accountPanel = (
     <div className="accountPanel">
       <div className="panelHead">
-        <h3>Automatic billing sync</h3>
+        <h2>Automatic billing sync</h2>
         {!demo && inbox.accounts.length > 0 && (
           <button
             type="button"
@@ -993,7 +1395,7 @@ function App({ cfg }) {
             )}
             onClick={() => action("syncAll")}
           >
-            <RefreshCcw />
+            <RefreshCcw aria-hidden="true" />
             Sync all
           </button>
         )}
@@ -1005,17 +1407,19 @@ function App({ cfg }) {
       </p>
       {providerButtons}
       {!inbox.secure && (
-        <p role="alert">
+        <p className="alertText">
           Secure storage is unavailable. Unlock your system keychain (Keychain
           Access on macOS, Credential Manager on Windows, or Secret Service on
           Linux) and restart StackAtlas. You can still import email files.
         </p>
       )}
       {inbox.connecting && (
-        <div className="row" role="status">
-          <LoaderCircle className="spin" />
+        <div className="row">
+          <LoaderCircle className="spin" aria-hidden="true" />
           Finish signing in in your browser.
-          <button onClick={() => action("cancel")}>Cancel</button>
+          <button type="button" onClick={() => action("cancel")}>
+            Cancel
+          </button>
         </div>
       )}
       {!demo &&
@@ -1061,57 +1465,78 @@ function App({ cfg }) {
                 {a.skipped ? " · " + a.skipped + " skipped" : ""}
               </small>
             </span>
-            {["reconnect", "denied"].includes(a.issue) ? (
-              <button
-                disabled={
-                  a.kind === "imap"
-                    ? !inbox.secure
-                    : inbox.connecting || !inbox.enabled.includes(a.source)
-                }
-                onClick={() =>
-                  a.kind === "imap"
-                    ? open("Scan email", {
-                        source: a.source,
-                        email: a.email,
-                        remember: true,
-                      })
-                    : connect(a.source, a.email)
-                }
-              >
-                Reconnect
-              </button>
-            ) : a.issue === "no_mail" ? (
-              <button
-                onClick={() =>
-                  open("Scan email", { source: "Files", email: a.email })
-                }
-              >
-                Import files
-              </button>
-            ) : (
-              <>
-                <button
-                  disabled={a.running || a.paused}
-                  onClick={() => action("sync", a.id)}
-                >
-                  Sync now
-                </button>
-                {a.kind !== "imap" && (
-                  <button
-                    disabled={a.running || a.paused}
-                    onClick={() => action("rescan", a.id)}
-                  >
-                    Re-scan 90d
-                  </button>
-                )}
-              </>
-            )}
-            <button disabled={a.running} onClick={() => action("pause", a.id)}>
-              {a.paused ? "Resume" : "Pause"}
-            </button>
-            <button onClick={() => open("Disconnect inbox", a)}>
-              Disconnect
-            </button>
+            <ConnectionRowActions
+              target={a.email}
+              actions={[
+                ...(["reconnect", "denied"].includes(a.issue)
+                  ? [
+                      {
+                        key: "reconnect",
+                        label: "Reconnect",
+                        ariaLabel: `Reconnect ${a.email}`,
+                        disabled:
+                          a.kind === "imap"
+                            ? !inbox.secure
+                            : inbox.connecting ||
+                              !inbox.enabled.includes(a.source),
+                        onClick: () =>
+                          a.kind === "imap"
+                            ? open("Scan email", {
+                                source: a.source,
+                                email: a.email,
+                                remember: true,
+                              })
+                            : connect(a.source, a.email),
+                      },
+                    ]
+                  : a.issue === "no_mail"
+                    ? [
+                        {
+                          key: "import",
+                          label: "Import files",
+                          ariaLabel: `Import files for ${a.email}`,
+                          onClick: () =>
+                            open("Scan email", {
+                              source: "Files",
+                              email: a.email,
+                            }),
+                        },
+                      ]
+                    : [
+                        {
+                          key: "sync",
+                          label: "Sync now",
+                          ariaLabel: `Sync now for ${a.email}`,
+                          disabled: a.running || a.paused,
+                          onClick: () => action("sync", a.id, a.email),
+                        },
+                        ...(a.kind !== "imap"
+                          ? [
+                              {
+                                key: "rescan",
+                                label: "Re-scan 90d",
+                                ariaLabel: `Re-scan 90d for ${a.email}`,
+                                disabled: a.running || a.paused,
+                                onClick: () => action("rescan", a.id, a.email),
+                              },
+                            ]
+                          : []),
+                      ]),
+                {
+                  key: "pause",
+                  label: a.paused ? "Resume" : "Pause",
+                  ariaLabel: `${a.paused ? "Resume" : "Pause"} ${a.email}`,
+                  disabled: a.running,
+                  onClick: () => action("pause", a.id, a.email),
+                },
+                {
+                  key: "disconnect",
+                  label: "Disconnect",
+                  ariaLabel: `Disconnect ${a.email}`,
+                  onClick: () => open("Disconnect inbox", a),
+                },
+              ]}
+            />
           </div>
         ))}
       <small>
@@ -1203,7 +1628,7 @@ function App({ cfg }) {
   const servicesCard = (
     <div className="accountPanel githubPanel">
       <div className="panelHead">
-        <h3 style={{ margin: 0 }}>Connect your services</h3>
+        <h2 style={{ margin: 0 }}>Connect your services</h2>
         {!demo && connectedServices.length > 0 && (
           <button
             type="button"
@@ -1271,6 +1696,7 @@ function App({ cfg }) {
                 <button
                   type="button"
                   className="white"
+                  aria-label={"Connect " + name}
                   onClick={() => {
                     if (demo) save(real, true);
                     open("Import cloud projects", {
@@ -1320,43 +1746,51 @@ function App({ cfg }) {
                 {s.skipped ? " · " + s.skipped + " skipped" : ""}
               </small>
             </span>
-            {["reconnect", "denied"].includes(s.issue) ? (
-              <button
-                onClick={() =>
-                  s.authType === "github_device"
-                    ? startGitHub()
-                    : s.authType === "oauth"
-                      ? connectCloudService(s.source)
-                      : open("Import cloud projects", {
-                          source: s.source,
-                          email: s.email,
-                          remember: true,
-                        })
-                }
-              >
-                Reconnect
-              </button>
-            ) : (
-              <button
-                disabled={s.running || s.paused}
-                onClick={() => serviceAction("sync", s.id)}
-              >
-                Sync now
-              </button>
-            )}
-            <button
-              disabled={s.running}
-              onClick={() => serviceAction("pause", s.id)}
-            >
-              {s.paused ? "Resume" : "Pause"}
-            </button>
-            <button onClick={() => open("Disconnect service", s)}>
-              Disconnect
-            </button>
+            <ConnectionRowActions
+              target={s.email ? `${s.source} (${s.email})` : s.source}
+              actions={[
+                ["reconnect", "denied"].includes(s.issue)
+                  ? {
+                      key: "reconnect",
+                      label: "Reconnect",
+                      ariaLabel: `Reconnect ${s.email ? `${s.source} (${s.email})` : s.source}`,
+                      onClick: () =>
+                        s.authType === "github_device"
+                          ? startGitHub()
+                          : s.authType === "oauth"
+                            ? connectCloudService(s.source)
+                            : open("Import cloud projects", {
+                                source: s.source,
+                                email: s.email,
+                                remember: true,
+                              }),
+                    }
+                  : {
+                      key: "sync",
+                      label: "Sync now",
+                      ariaLabel: `Sync now for ${s.email ? `${s.source} (${s.email})` : s.source}`,
+                      disabled: s.running || s.paused,
+                      onClick: () => serviceAction("sync", s.id, s.source),
+                    },
+                {
+                  key: "pause",
+                  label: s.paused ? "Resume" : "Pause",
+                  ariaLabel: `${s.paused ? "Resume" : "Pause"} ${s.email ? `${s.source} (${s.email})` : s.source}`,
+                  disabled: s.running,
+                  onClick: () => serviceAction("pause", s.id, s.source),
+                },
+                {
+                  key: "disconnect",
+                  label: "Disconnect",
+                  ariaLabel: `Disconnect ${s.email ? `${s.source} (${s.email})` : s.source}`,
+                  onClick: () => open("Disconnect service", s),
+                },
+              ]}
+            />
           </div>
         ))}
       {cfg.github?.enabled && ghNeedsInstall && (
-        <div className="result" role="status" style={{ marginTop: 14 }}>
+        <div className="result" style={{ marginTop: 14 }}>
           <span>
             <strong>Private repos not yet authorized</strong>
             <small>
@@ -1388,7 +1822,7 @@ function App({ cfg }) {
         </div>
       )}
       {gh.status === "pending" && (
-        <div className="deviceBox" role="status">
+        <div className="deviceBox">
           <code className="deviceCode">{gh.userCode}</code>
           <small>
             Code copied to clipboard. Paste it on GitHub and click Authorize.
@@ -1419,14 +1853,14 @@ function App({ cfg }) {
         </div>
       )}
       {gh.status === "scanning" && (
-        <div className="row" role="status">
-          <LoaderCircle className="spin" />
+        <div className="row">
+          <LoaderCircle className="spin" aria-hidden="true" />
           Importing repositories and detecting services from GitHub…
         </div>
       )}
       {cloudBusy && (
-        <div className="row" role="status">
-          <LoaderCircle className="spin" />
+        <div className="row">
+          <LoaderCircle className="spin" aria-hidden="true" />
           Finish signing in to {cloudBusy} in your browser.
           <button type="button" onClick={() => api.cloudCancel()}>
             Cancel
@@ -1452,10 +1886,7 @@ function App({ cfg }) {
           RefreshCcw,
           "Connect an inbox",
           "Automatically check for new bills",
-          () => {
-            close();
-            go("Connections");
-          },
+          () => goWithFocus("Connections"),
         )}
       {btn(
         FolderOpen,
@@ -1540,21 +1971,56 @@ function App({ cfg }) {
   );
   function submit(e) {
     e.preventDefault();
-    if (modal === "Scan email" || modal === "Import cloud projects")
+    if (modal === "Scan email" || modal === "Import cloud projects") {
+      const nextErrors = {};
+      const emailRequired =
+        modal === "Import cloud projects" || form.source !== "Files";
+      const tokenRequired =
+        modal === "Import cloud projects" || form.source !== "Files";
+      const trimmedEmail = String(form.email || "").trim();
+      if (emailRequired && !trimmedEmail) {
+        nextErrors.email = "Enter an email address.";
+      } else if (
+        trimmedEmail &&
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)
+      ) {
+        nextErrors.email = "Enter a valid email address.";
+      }
+      if (tokenRequired && !String(form.token || "").trim()) {
+        nextErrors.token =
+          modal === "Scan email"
+            ? "Enter your app password."
+            : "Enter your access token.";
+      }
+      if (Object.keys(nextErrors).length) return error("", nextErrors);
       return run(modal === "Scan email" ? "mail" : "cloud");
+    }
     if (modal === "Budget") {
-      save({ ...d, budget: Number(form.budget), currency: form.currency });
+      const raw = String(form.budget ?? "").trim();
+      if (raw !== "" && (!Number.isFinite(Number(raw)) || Number(raw) < 0)) {
+        return error("", { budget: "Enter a valid budget amount." });
+      }
+      save({ ...d, budget: Number(form.budget) || 0, currency: form.currency });
     }
     if (modal === "Merge project") {
       if (!form.targetId || form.targetId === form.sourceId)
-        return error("Choose another project to merge into.");
+        return error("", {
+          targetId: "Choose another project to merge into.",
+        });
       const next = mergeProjects(d, form.targetId, form.sourceId);
       save(next);
       select(form.targetId);
       notice("Merged projects and updated linked bills.");
     }
     if (["Edit project", "New project"].includes(modal)) {
-      if (!form.name.trim()) return error("Enter a name.");
+      const nextErrors = {};
+      if (!String(form.name || "").trim())
+        nextErrors.name = "Enter a project name.";
+      const trimmedEmail = String(form.email || "").trim();
+      if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        nextErrors.email = "Enter a valid email address.";
+      }
+      if (Object.keys(nextErrors).length) return error("", nextErrors);
       save({
         ...d,
         projects: [
@@ -1563,13 +2029,25 @@ function App({ cfg }) {
         ],
       });
       pick(form);
+      return;
     }
     if (["Review activity", "Add bill"].includes(modal)) {
-      if (!nonbill(form) && !Number.isFinite(Number(form.amount)))
-        return error("Enter a valid amount.");
-      if (form.kind === "subscription" && form.period === "once")
-        return error("Choose monthly or yearly, or change the activity type.");
-      if (!form.provider.trim()) return error("Choose or enter a service.");
+      const nextErrors = {};
+      if (!String(form.provider || "").trim())
+        nextErrors.provider = "Choose or enter a service.";
+      if (
+        !nonbill(form) &&
+        (String(form.amount ?? "").trim() === "" ||
+          !Number.isFinite(Number(form.amount)) ||
+          Number(form.amount) < 0)
+      ) {
+        nextErrors.amount = "Enter a valid amount.";
+      }
+      if (form.kind === "subscription" && form.period === "once") {
+        nextErrors.period =
+          "Choose monthly or yearly, or change the activity type.";
+      }
+      if (Object.keys(nextErrors).length) return error("", nextErrors);
       filterBy("");
       save({
         ...d,
@@ -1593,16 +2071,23 @@ function App({ cfg }) {
     close();
   }
   const serviceInput = (
-    <label>
-      Service
-      <input
-        list="names"
-        required
-        value={form.provider || ""}
-        placeholder="Type a service name"
-        onChange={(e) => update({ provider: e.target.value })}
-      />
-    </label>
+    <FormField
+      label="Service"
+      fieldKey="provider"
+      required
+      error={fieldErrors.provider}
+    >
+      {(controlProps) => (
+        <input
+          {...controlProps}
+          list="names"
+          value={form.provider || ""}
+          placeholder="Type a service name"
+          autoComplete="off"
+          onChange={(e) => update({ provider: e.target.value })}
+        />
+      )}
+    </FormField>
   );
   const files = form.source === "Files";
   const submitBtn = (label) => (
@@ -1613,64 +2098,93 @@ function App({ cfg }) {
   );
   const budgetBtn = () =>
     open("Budget", { currency: d.currency, budget: d.budget });
+  const addCustomService = () => {
+    const name = customService.trim();
+    if (
+      name &&
+      !form.links.some((l) => l.name.toLowerCase() === name.toLowerCase())
+    ) {
+      update({
+        links: [...form.links, { name, manual: true }],
+      });
+    }
+    setCustomService("");
+    scheduleFocus(() => customServiceRef.current);
+  };
   return (
     <>
+      <a
+        className="skipLink"
+        href="#main-content"
+        onClick={(e) => {
+          e.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
       <datalist id="names">
         {cfg.names.map((n) => (
           <option key={n}>{n}</option>
         ))}
       </datalist>
-      <nav>
+      <header className="topBar">
         <div className="brand">
-          <img src="docs/mark.svg" />
+          <img src="docs/mark.svg" alt="" />
           StackAtlas
         </div>
-        {Object.entries(pages).map(([name, Icon]) => (
-          <button
-            key={name}
-            className={page === name ? "active" : ""}
-            onClick={() => go(name)}
-          >
-            <Icon />
-            {name}
-            {name === "Bills" && pending.length > 0 && (
-              <em>{pending.length}</em>
-            )}
-          </button>
-        ))}
+        <nav aria-label="Primary">
+          {Object.entries(pages).map(([name, Icon]) => (
+            <button
+              key={name}
+              type="button"
+              className={page === name ? "active" : ""}
+              aria-current={page === name ? "page" : undefined}
+              onClick={() => go(name)}
+            >
+              <Icon aria-hidden="true" />
+              {name}
+              {name === "Bills" && pending.length > 0 && (
+                <em>{pending.length}</em>
+              )}
+            </button>
+          ))}
+        </nav>
         <div className="grow" />
         <button
+          type="button"
           className="white navHelp"
-          aria-label="How StackAtlas works"
-          title="How it works"
           onClick={() => open("How StackAtlas works")}
         >
-          <CircleHelp />
+          <CircleHelp aria-hidden="true" />
           How it works
         </button>
         <button
+          type="button"
           className="primary"
           onClick={() => (demo ? start() : open("Add to workspace"))}
         >
-          <Plus />
+          <Plus aria-hidden="true" />
           {demo ? "Get started" : "Add"}
         </button>
-      </nav>
-      <main>
-        <aside>
+      </header>
+      <div className="shell">
+        <aside aria-label="Projects and budget">
           <div className="sideTitle">
-            <h3>My projects</h3>
+            <h2 className="sideHeading">My projects</h2>
             <button
+              type="button"
               aria-label="New project"
               onClick={() => (demo ? start() : project())}
             >
-              <Plus />
+              <Plus aria-hidden="true" />
             </button>
           </div>
           {ps.length > 0 && (
             <div className="sideSearch">
               <Search size={14} aria-hidden="true" />
               <input
+                ref={sideSearchRef}
                 type="search"
                 aria-label="Search projects"
                 placeholder="Search projects…"
@@ -1681,9 +2195,12 @@ function App({ cfg }) {
                 <button
                   type="button"
                   aria-label="Clear project search"
-                  onClick={() => setProjectQuery("")}
+                  onClick={() => {
+                    setProjectQuery("");
+                    sideSearchRef.current?.focus();
+                  }}
                 >
-                  <X size={13} />
+                  <X size={13} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -1692,9 +2209,11 @@ function App({ cfg }) {
             {filteredProjects.map((x) => (
               <button
                 key={x.id}
+                type="button"
                 className={
                   "project " + (page === "Map" && p === x ? "current" : "")
                 }
+                aria-current={page === "Map" && p === x ? "true" : undefined}
                 onClick={() => pick(x)}
               >
                 <ProjectIcon i={ps.indexOf(x)} p={x} />
@@ -1710,42 +2229,59 @@ function App({ cfg }) {
             )}
             {!ps.length && <p>Scan a folder or add your first project.</p>}
           </div>
-          <button className="budget" onClick={budgetBtn}>
-            <header>
-              <span>
-                <Wallet />
-                Monthly budget
-              </span>
-              <Settings2 />
-            </header>
-            <strong>{money(monthly)}</strong>
-            <small>
-              {d.budget ? " of " + money(d.budget) : " · Set a limit"}
-            </small>
-            <progress value={monthly} max={d.budget || monthly || 1} />
+          <div className="budget">
+            <button
+              type="button"
+              className="budgetTrigger"
+              onClick={budgetBtn}
+            >
+              <div className="budgetTop">
+                <span>
+                  <Wallet aria-hidden="true" />
+                  Monthly budget
+                </span>
+                <Settings2 aria-hidden="true" />
+              </div>
+              <strong>{money(monthly)}</strong>
+              <small>
+                {d.budget ? " of " + money(d.budget) : " · Set a limit"}
+              </small>
+            </button>
+            <progress
+              aria-label="Monthly budget progress"
+              value={monthly}
+              max={d.budget || monthly || 1}
+            />
             <small>
               {d.budget
                 ? money(Math.abs(d.budget - monthly)) +
                   (monthly > d.budget ? " over budget" : " left")
                 : "Based on reviewed bills"}
             </small>
-          </button>
-          <button className="local" onClick={() => open("Your workspace")}>
-            <ShieldCheck />
+          </div>
+          <button
+            type="button"
+            className="local"
+            onClick={() => open("Your workspace")}
+          >
+            <ShieldCheck aria-hidden="true" />
             {demo ? "Example workspace" : "Stored on this device"}
-            <ChevronDown />
+            <ChevronDown aria-hidden="true" />
           </button>
         </aside>
-        <article>
+        <main id="main-content" ref={mainRef} tabIndex={-1}>
           {demo && (
             <div className="demo">
-              <Info />
+              <Info aria-hidden="true" />
               You’re exploring sample data.{" "}
-              <button onClick={() => open("How StackAtlas works")}>
+              <button
+                type="button"
+                onClick={() => open("How StackAtlas works")}
+              >
                 How it works
               </button>
-              <button onClick={start}>
-                Use my projects <ArrowRight />
+              <button type="button" onClick={start}>
+                Use my projects <ArrowRight aria-hidden="true" />
               </button>
             </div>
           )}
@@ -1753,8 +2289,9 @@ function App({ cfg }) {
             <MapView
               key={p.id + services(p, d).join()}
               {...{ p, d, i, money, inspect }}
+              headingRef={viewHeadingRef}
               pendingCount={pending.length}
-              openBills={() => go("Bills")}
+              openBills={() => goWithFocus("Bills")}
               edit={() => project(p)}
               add={() => bill(null, null, p.id)}
             />
@@ -1763,13 +2300,15 @@ function App({ cfg }) {
               {page === "Map" && (
                 <>
                   <header>
-                    <h1>Map your first project</h1>
+                    <h1 ref={viewHeadingRef} tabIndex={-1}>
+                      Map your first project
+                    </h1>
                     <button
                       type="button"
                       className="white"
                       onClick={() => open("How StackAtlas works")}
                     >
-                      <CircleHelp />
+                      <CircleHelp aria-hidden="true" />
                       How it works
                     </button>
                   </header>
@@ -1796,7 +2335,7 @@ function App({ cfg }) {
                   </div>
                   {d.bills.length > 0 && (
                     <div className="accountPanel detectedServices">
-                      <h3>Services found in your emails</h3>
+                      <h2>Services found in your emails</h2>
                       <div className="chips">
                         {detectedBillProviders.map((provider) => (
                           <span className="serviceChip" key={provider}>
@@ -1812,10 +2351,10 @@ function App({ cfg }) {
                       <button
                         type="button"
                         className="white"
-                        onClick={() => go("Bills")}
+                        onClick={() => goWithFocus("Bills")}
                       >
                         Review {d.bills.length} items in Bills
-                        <ArrowRight />
+                        <ArrowRight aria-hidden="true" />
                       </button>
                     </div>
                   )}
@@ -1825,12 +2364,15 @@ function App({ cfg }) {
               {page === "Projects" && (
                 <>
                   <header>
-                    <h1>Projects</h1>
+                    <h1 ref={viewHeadingRef} tabIndex={-1}>
+                      Projects
+                    </h1>
                     <button
+                      type="button"
                       className="white"
                       onClick={() => (demo ? start() : project())}
                     >
-                      <Plus />
+                      <Plus aria-hidden="true" />
                       New project
                     </button>
                   </header>
@@ -1839,7 +2381,7 @@ function App({ cfg }) {
                     projects.
                   </p>
                   {duplicateGroups.length > 0 && (
-                    <div className="result" role="status">
+                    <div className="result">
                       <span>
                         <strong>Possible duplicate projects found</strong>
                         <small>
@@ -1849,6 +2391,7 @@ function App({ cfg }) {
                         </small>
                       </span>
                       <button
+                        type="button"
                         className="white"
                         onClick={() =>
                           open("Merge project", {
@@ -1865,6 +2408,7 @@ function App({ cfg }) {
                     <div className="projectsSearch">
                       <Search size={15} aria-hidden="true" />
                       <input
+                        ref={projectsSearchRef}
                         type="search"
                         aria-label="Filter projects"
                         placeholder="Search by project, service, or account…"
@@ -1880,7 +2424,10 @@ function App({ cfg }) {
                         <button
                           type="button"
                           className="white"
-                          onClick={() => setProjectQuery("")}
+                          onClick={() => {
+                            setProjectQuery("");
+                            projectsSearchRef.current?.focus();
+                          }}
                         >
                           Clear
                         </button>
@@ -1888,7 +2435,12 @@ function App({ cfg }) {
                     </div>
                   )}
                   {filteredProjects.map((x) => (
-                    <button className="row" key={x.id} onClick={() => pick(x)}>
+                    <button
+                      type="button"
+                      className="row"
+                      key={x.id}
+                      onClick={() => pick(x)}
+                    >
                       <ProjectIcon i={ps.indexOf(x)} p={x} />
                       <span>
                         <strong>{x.name}</strong>
@@ -1898,7 +2450,7 @@ function App({ cfg }) {
                         </small>
                       </span>
                       <b>{projectCost(x)}</b>
-                      <ChevronRight />
+                      <ChevronRight aria-hidden="true" />
                     </button>
                   ))}
                   {ps.length > 0 && !filteredProjects.length && (
@@ -1909,9 +2461,15 @@ function App({ cfg }) {
               {page === "Bills" && (
                 <>
                   <header>
-                    <h1>Bills and activity</h1>
-                    <button className="white" onClick={() => bill()}>
-                      <Plus />
+                    <h1 ref={viewHeadingRef} tabIndex={-1}>
+                      Bills and activity
+                    </h1>
+                    <button
+                      type="button"
+                      className="white"
+                      onClick={() => bill()}
+                    >
+                      <Plus aria-hidden="true" />
                       Add bill
                     </button>
                   </header>
@@ -1920,76 +2478,92 @@ function App({ cfg }) {
                     recurring bills in this currency count. Yearly bills are
                     divided by 12.
                   </p>
-                  <div className="chips categories">
-                    {Object.entries({ all: "All activity", ...types }).map(
+                  <ToggleChipGroup
+                    label="Filter activity by category"
+                    className="chips categories"
+                    items={Object.entries({ all: "All activity", ...types }).map(
                       ([key, label]) => {
                         const code = key === "all" ? "" : key;
-                        return (
-                          <button
-                            key={key}
-                            className={category === code ? "active" : "white"}
-                            onClick={() => choose(code)}
-                          >
-                            {label} ·{" "}
-                            {
-                              inScope.filter(
-                                (b) => !code || activity(b) === code,
-                              ).length
-                            }
-                          </button>
-                        );
+                        return {
+                          key,
+                          pressed: category === code,
+                          onClick: () => choose(code),
+                          content: (
+                            <>
+                              {label} ·{" "}
+                              {
+                                inScope.filter(
+                                  (b) => !code || activity(b) === code,
+                                ).length
+                              }
+                            </>
+                          ),
+                        };
                       },
                     )}
-                  </div>
+                  />
                   {emails.length > 0 && (
-                    <div className="chips">
-                      <button
-                        className={!filter ? "active" : "white"}
-                        onClick={() => filterBy("")}
-                      >
-                        All inboxes
-                      </button>
-                      {emails.map((email) => (
-                        <button
-                          key={email}
-                          onClick={() => filterBy(email)}
-                          className={filter === email ? "active" : "white"}
-                        >
-                          <Mail />
-                          {email} ·{" "}
-                          {money(
-                            total({
-                              ...d,
-                              bills: d.bills.filter((b) => b.email === email),
-                            }),
-                          )}
-                        </button>
-                      ))}
-                      {groups.length > 0 && (
-                        <button
-                          className={grouped ? "active" : "white"}
-                          onClick={() => setGrouped(!grouped)}
-                        >
-                          Group renewals · {groups.length}
-                        </button>
-                      )}
-                    </div>
+                    <ToggleChipGroup
+                      label="Filter activity by inbox"
+                      className="chips"
+                      items={[
+                        {
+                          key: "all-inboxes",
+                          pressed: !filter,
+                          onClick: () => filterBy(""),
+                          content: "All inboxes",
+                        },
+                        ...emails.map((email) => ({
+                          key: email,
+                          pressed: filter === email,
+                          onClick: () => filterBy(email),
+                          content: (
+                            <>
+                              <Mail aria-hidden="true" />
+                              {email} ·{" "}
+                              {money(
+                                total({
+                                  ...d,
+                                  bills: d.bills.filter(
+                                    (b) => b.email === email,
+                                  ),
+                                }),
+                              )}
+                            </>
+                          ),
+                        })),
+                        ...(groups.length > 0
+                          ? [
+                              {
+                                key: "group-renewals",
+                                pressed: grouped,
+                                onClick: () => setGrouped(!grouped),
+                                content: `Group renewals · ${groups.length}`,
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
                   )}
                   {!emails.length && groups.length > 0 && (
-                    <div className="chips">
-                      <button
-                        className={grouped ? "active" : "white"}
-                        onClick={() => setGrouped(!grouped)}
-                      >
-                        Group renewals · {groups.length}
-                      </button>
-                    </div>
+                    <ToggleChipGroup
+                      label="Renewal grouping"
+                      className="chips"
+                      items={[
+                        {
+                          key: "group-renewals",
+                          pressed: grouped,
+                          onClick: () => setGrouped(!grouped),
+                          content: `Group renewals · ${groups.length}`,
+                        },
+                      ]}
+                    />
                   )}
                   {btn(
                     Mail,
                     "Connect another inbox",
                     "Keep billing emails together automatically",
-                    () => go("Connections"),
+                    () => goWithFocus("Connections"),
                   )}
                   {visible.some((b) => !b.approved) && (
                     <p>
@@ -2004,7 +2578,9 @@ function App({ cfg }) {
               {page === "Connections" && (
                 <>
                   <header>
-                    <h1>Connections</h1>
+                    <h1 ref={viewHeadingRef} tabIndex={-1}>
+                      Connections
+                    </h1>
                     {!demo &&
                       (inbox.accounts.length > 0 ||
                         servicesState.accounts.length > 0) && (
@@ -2014,15 +2590,15 @@ function App({ cfg }) {
                           disabled={!canSyncAnything}
                           onClick={() => {
                             Promise.all([
-                              action("syncAll"),
-                              serviceAction("syncAll"),
+                              action("syncAll", undefined, "", false),
+                              serviceAction("syncAll", undefined, "", false),
                             ]);
                             notice(
                               "Syncing all connected inboxes, services, and folders…",
                             );
                           }}
                         >
-                          <RefreshCcw />
+                          <RefreshCcw aria-hidden="true" />
                           Sync everything
                         </button>
                       )}
@@ -2032,65 +2608,83 @@ function App({ cfg }) {
                   {!demo && connectedFolders.length > 0 && (
                     <div className="accountPanel foldersPanel">
                       <div className="panelHead">
-                        <h3>Synced project folders</h3>
+                        <h2>Synced project folders</h2>
                         <button
                           type="button"
                           className="white"
                           onClick={() => run("scan")}
                         >
-                          <FolderOpen />
+                          <FolderOpen aria-hidden="true" />
                           Add folder
                         </button>
                       </div>
-                      {connectedFolders.map((f) => (
-                        <div className="mailrow" key={f.id}>
-                          <FolderOpen />
-                          <span>
-                            <strong>{f.label || f.folderPath}</strong>
-                            <small>
-                              {f.folderPath ? f.folderPath + " · " : ""}
-                              {f.running
-                                ? "Syncing…"
-                                : f.paused
-                                  ? "Paused"
-                                  : f.issue === "missing"
-                                    ? "Folder moved or removed"
-                                    : f.issue === "storage"
-                                      ? "Unable to save changes · Check device storage"
-                                      : f.issue
-                                        ? "Sync failed · Will retry automatically"
-                                        : f.last
-                                          ? "Last synced " +
-                                            new Date(f.last).toLocaleString() +
-                                            " · " +
-                                            (f.lastCount || 0) +
-                                            " projects"
-                                          : "Waiting to sync"}
-                              {f.skipped ? " · " + f.skipped + " skipped" : ""}
-                            </small>
-                          </span>
-                          <button
-                            disabled={
-                              f.running || f.paused || f.issue === "missing"
-                            }
-                            onClick={() => serviceAction("sync", f.id)}
-                          >
-                            Sync now
-                          </button>
-                          <button
-                            disabled={f.running}
-                            onClick={() => serviceAction("pause", f.id)}
-                          >
-                            {f.paused ? "Resume" : "Pause"}
-                          </button>
-                          <button onClick={() => open("Disconnect service", f)}>
-                            Disconnect
-                          </button>
-                        </div>
-                      ))}
+                      {connectedFolders.map((f) => {
+                        const folderTarget = f.label || f.folderPath;
+                        return (
+                          <div className="mailrow" key={f.id}>
+                            <FolderOpen aria-hidden="true" />
+                            <span>
+                              <strong>{folderTarget}</strong>
+                              <small>
+                                {f.folderPath ? f.folderPath + " · " : ""}
+                                {f.running
+                                  ? "Syncing…"
+                                  : f.paused
+                                    ? "Paused"
+                                    : f.issue === "missing"
+                                      ? "Folder moved or removed"
+                                      : f.issue === "storage"
+                                        ? "Unable to save changes · Check device storage"
+                                        : f.issue
+                                          ? "Sync failed · Will retry automatically"
+                                          : f.last
+                                            ? "Last synced " +
+                                              new Date(f.last).toLocaleString() +
+                                              " · " +
+                                              (f.lastCount || 0) +
+                                              " projects"
+                                            : "Waiting to sync"}
+                                {f.skipped
+                                  ? " · " + f.skipped + " skipped"
+                                  : ""}
+                              </small>
+                            </span>
+                            <ConnectionRowActions
+                              target={folderTarget}
+                              actions={[
+                                {
+                                  key: "sync",
+                                  label: "Sync now",
+                                  ariaLabel: `Sync now for ${folderTarget}`,
+                                  disabled:
+                                    f.running ||
+                                    f.paused ||
+                                    f.issue === "missing",
+                                  onClick: () =>
+                                    serviceAction("sync", f.id, folderTarget),
+                                },
+                                {
+                                  key: "pause",
+                                  label: f.paused ? "Resume" : "Pause",
+                                  ariaLabel: `${f.paused ? "Resume" : "Pause"} ${folderTarget}`,
+                                  disabled: f.running,
+                                  onClick: () =>
+                                    serviceAction("pause", f.id, folderTarget),
+                                },
+                                {
+                                  key: "disconnect",
+                                  label: "Disconnect",
+                                  ariaLabel: `Disconnect ${folderTarget}`,
+                                  onClick: () => open("Disconnect service", f),
+                                },
+                              ]}
+                            />
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
-                  <h3>One time imports</h3>
+                  <h2 className="sectionHeading">One time imports</h2>
                   {demo
                     ? btn(
                         ScanLine,
@@ -2099,7 +2693,7 @@ function App({ cfg }) {
                         start,
                       )
                     : addOptions}
-                  <h3>Scan history</h3>
+                  <h2 className="sectionHeading">Scan history</h2>
                   {!d.history.length && <p>No scans yet.</p>}
                   {d.history.map((h, k) => (
                     <div className="row" key={k}>
@@ -2115,17 +2709,18 @@ function App({ cfg }) {
               )}
             </div>
           )}
-        </article>
-      </main>
+        </main>
+      </div>
       {modal && (
         <Dialog title={modal} close={close} key={modal}>
           {busy ? (
-            <p role="status">
-              <LoaderCircle className="spin" /> Scanning… Keep StackAtlas open.
+            <p>
+              <LoaderCircle className="spin" aria-hidden="true" /> Scanning…
+              Keep StackAtlas open.
             </p>
           ) : (
             <>
-              {err && <p role="alert">{err}</p>}
+              {err && <p className="alertText">{err}</p>}
               {modal === "Add to workspace" && addOptions}
               {modal === "How StackAtlas works" && (
                 <>
@@ -2203,13 +2798,10 @@ function App({ cfg }) {
                     <button
                       type="button"
                       className="primary"
-                      onClick={() => {
-                        close();
-                        go("Connections");
-                      }}
+                      onClick={() => goWithFocus("Connections")}
                     >
                       Go to Connections
-                      <ArrowRight />
+                      <ArrowRight aria-hidden="true" />
                     </button>
                     <button
                       type="button"
@@ -2380,7 +2972,7 @@ function App({ cfg }) {
                 );
                 return (
                   <>
-                    <h1>{form.name}</h1>
+                    <p className="modalEntityTitle">{form.name}</p>
                     <p>
                       Projects connected to {form.name}. Shared services can use
                       separate accounts.
@@ -2395,22 +2987,17 @@ function App({ cfg }) {
                             : "Not assigned yet"}
                       </small>
                       {knownAccounts.length > 0 && (
-                        <div className="chips">
-                          {knownAccounts.map((acct) => (
-                            <button
-                              type="button"
-                              key={acct}
-                              className={
-                                sa.accounts.includes(acct) ? "active" : "white"
-                              }
-                              onClick={() =>
-                                save(setServiceAccount(d, p.id, form.name, acct))
-                              }
-                            >
-                              {acct}
-                            </button>
-                          ))}
-                        </div>
+                        <ToggleChipGroup
+                          label="Known accounts"
+                          className="chips"
+                          items={knownAccounts.map((acct) => ({
+                            key: acct,
+                            pressed: sa.accounts.includes(acct),
+                            onClick: () =>
+                              save(setServiceAccount(d, p.id, form.name, acct)),
+                            content: acct,
+                          }))}
+                        />
                       )}
                       <form
                         className="customService"
@@ -2422,12 +3009,24 @@ function App({ cfg }) {
                           setServiceAcctInput("");
                         }}
                       >
-                        <input
-                          aria-label="Service account"
-                          placeholder="email@company.com or @org"
-                          value={serviceAcctInput}
-                          onChange={(e) => setServiceAcctInput(e.target.value)}
-                        />
+                        <FormField
+                          label="Service account"
+                          hideLabel
+                          fieldKey="serviceAccount"
+                          hint="Format: email@company.com or @org"
+                        >
+                          {(controlProps) => (
+                            <input
+                              {...controlProps}
+                              ref={serviceAcctRef}
+                              placeholder="email@company.com or @org"
+                              value={serviceAcctInput}
+                              onChange={(e) =>
+                                setServiceAcctInput(e.target.value)
+                              }
+                            />
+                          )}
+                        </FormField>
                         <button type="submit" className="white">
                           Save
                         </button>
@@ -2438,6 +3037,7 @@ function App({ cfg }) {
                             onClick={() => {
                               save(setServiceAccount(d, p.id, form.name, ""));
                               setServiceAcctInput("");
+                              serviceAcctRef.current?.focus();
                             }}
                           >
                             Clear
@@ -2515,7 +3115,7 @@ function App({ cfg }) {
               })()}
               {form.inspect && !form.name && (
                 <>
-                  <h1>{p.name}</h1>
+                  <p className="modalEntityTitle">{p.name}</p>
                   <p>{p.email || "No project email assigned"}</p>
                   <h3>Billing inboxes</h3>
                   {unique(
@@ -2584,7 +3184,7 @@ function App({ cfg }) {
                   </button>
                 </>
               )}
-              <form onSubmit={submit}>
+              <form ref={modalFormRef} onSubmit={submit} noValidate>
                 {modal === "Budget" && (
                   <>
                     {field("Monthly budget", "budget", "number")}
@@ -2606,21 +3206,28 @@ function App({ cfg }) {
                       into another project. Linked services and bills move to
                       the destination project.
                     </p>
-                    <label>
-                      Keep this project
-                      <select
-                        value={form.targetId || ""}
-                        onChange={(e) => update({ targetId: e.target.value })}
-                      >
-                        {ps
-                          .filter((q) => q.id !== form.sourceId)
-                          .map((q) => (
-                            <option key={q.id} value={q.id}>
-                              {q.name}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
+                    <FormField
+                      label="Keep this project"
+                      fieldKey="targetId"
+                      required
+                      error={fieldErrors.targetId}
+                    >
+                      {(controlProps) => (
+                        <select
+                          {...controlProps}
+                          value={form.targetId || ""}
+                          onChange={(e) => update({ targetId: e.target.value })}
+                        >
+                          {ps
+                            .filter((q) => q.id !== form.sourceId)
+                            .map((q) => (
+                              <option key={q.id} value={q.id}>
+                                {q.name}
+                              </option>
+                            ))}
+                        </select>
+                      )}
+                    </FormField>
                     {submitBtn("Merge projects")}
                   </>
                 )}
@@ -2634,8 +3241,7 @@ function App({ cfg }) {
                       "My first app",
                     )}
                     {field("Main email (optional)", "email", "email")}
-                    <div className="iconPicker">
-                      <label style={{ margin: 0 }}>Project icon</label>
+                    <FieldGroup legend="Project icon" className="iconPicker">
                       <div className="iconPickerTop">
                         <ProjectIcon
                           i={Math.max(
@@ -2663,20 +3269,24 @@ function App({ cfg }) {
                                 /\.ico$/i.test(file.name)
                               ) {
                                 if (file.size > 49152) {
-                                  return error(
-                                    "Icon file must be 48 KB or smaller.",
-                                  );
+                                  return error("", {
+                                    icon: "Icon file must be 48 KB or smaller.",
+                                  });
                                 }
                                 const reader = new FileReader();
                                 reader.onload = () => {
                                   const dataUrl = String(reader.result || "");
                                   if (!SAFE_ICON_RE.test(dataUrl)) {
-                                    return error("Unsupported icon format.");
+                                    return error("", {
+                                      icon: "Unsupported icon format.",
+                                    });
                                   }
                                   update({ icon: dataUrl, iconManual: true });
                                 };
                                 reader.onerror = () =>
-                                  error("Could not read icon file.");
+                                  error("", {
+                                    icon: "Could not read icon file.",
+                                  });
                                 reader.readAsDataURL(file);
                                 return;
                               }
@@ -2708,20 +3318,26 @@ function App({ cfg }) {
                                   });
                                 };
                                 img.onerror = () =>
-                                  error("Could not decode that image file.");
+                                  error("", {
+                                    icon: "Could not decode that image file.",
+                                  });
                                 img.src = String(reader.result || "");
                               };
                               reader.onerror = () =>
-                                error("Could not read icon file.");
+                                error("", {
+                                  icon: "Could not read icon file.",
+                                });
                               reader.readAsDataURL(file);
                             }}
                           />
                           <button
                             type="button"
                             className="white"
+                            data-field="icon"
+                            aria-describedby={uploadHintId}
                             onClick={() => iconFileRef.current?.click()}
                           >
-                            <Upload size={14} />
+                            <Upload size={14} aria-hidden="true" />
                             Upload icon
                           </button>
                           {form.icon && (
@@ -2737,122 +3353,128 @@ function App({ cfg }) {
                           )}
                         </div>
                       </div>
-                      <div className="iconPresets">
-                        {Object.entries(iconPresets).map(([key, Icon]) => (
-                          <button
-                            type="button"
-                            key={key}
-                            aria-label={"Icon " + key}
-                            className={
-                              !form.icon && form.iconPreset === key
-                                ? "active"
-                                : "white"
-                            }
-                            onClick={() =>
+                      <small id={uploadHintId} className="fieldHint">
+                        PNG, JPEG, WebP, SVG, or ICO. SVG and ICO files must be
+                        48 KB or smaller.
+                      </small>
+                      {fieldErrors.icon && (
+                        <small className="fieldError">{fieldErrors.icon}</small>
+                      )}
+                      <ToggleChipGroup
+                        label="Project icon presets"
+                        className="iconPresets"
+                        items={Object.entries(iconPresets).map(([key, Icon]) => ({
+                          key,
+                          ariaLabel: "Icon " + key,
+                          pressed: !form.icon && form.iconPreset === key,
+                          onClick: () =>
+                            update({
+                              icon: "",
+                              iconManual: false,
+                              iconPreset: key,
+                            }),
+                          content: <Icon size={16} aria-hidden="true" />,
+                        }))}
+                      />
+                      <ColorSwatchPicker
+                        label="Project icon colors"
+                        selectedHex={form.iconColor}
+                        disabled={Boolean(form.icon)}
+                        onSelect={(hex) =>
+                          update({
+                            icon: "",
+                            iconManual: false,
+                            iconColor: hex,
+                          })
+                        }
+                      />
+                    </FieldGroup>
+                    <FieldGroup legend="Services">
+                      <div className="chips" ref={serviceChipsRef}>
+                        {unique(form.links.map((l) => l.name)).map((n, idx, arr) => (
+                          <RemovableChip
+                            key={n}
+                            label={n}
+                            onRemove={() => {
                               update({
-                                icon: "",
-                                iconManual: false,
-                                iconPreset: key,
-                              })
-                            }
-                          >
-                            <Icon size={16} />
-                          </button>
-                        ))}
-                      </div>
-                      <div className="colorSwatches">
-                        {iconColors.map((hex) => (
-                          <button
-                            type="button"
-                            key={hex}
-                            aria-label={"Color " + hex}
-                            className={
-                              "swatch" +
-                              (!form.icon && form.iconColor === hex
-                                ? " picked"
-                                : "")
-                            }
-                            style={{ background: hex }}
-                            onClick={() =>
-                              update({
-                                icon: "",
-                                iconManual: false,
-                                iconColor: hex,
-                              })
-                            }
+                                links: form.links.filter((l) => l.name !== n),
+                              });
+                              scheduleFocus(() => {
+                                const buttons =
+                                  serviceChipsRef.current?.querySelectorAll(
+                                    "button",
+                                  );
+                                if (buttons && buttons.length > 0) {
+                                  const nextIdx = Math.min(
+                                    idx,
+                                    buttons.length - 1,
+                                  );
+                                  return buttons[nextIdx];
+                                }
+                                return linkServiceRef.current;
+                              });
+                            }}
                           />
                         ))}
                       </div>
-                    </div>
-                    <label>Services</label>
-                    <div className="chips">
-                      {unique(form.links.map((l) => l.name)).map((n) => (
+                      <select
+                        ref={linkServiceRef}
+                        aria-label="Link service"
+                        value=""
+                        onChange={(e) =>
+                          update({
+                            links: [
+                              ...form.links,
+                              { name: e.target.value, manual: true },
+                            ],
+                          })
+                        }
+                      >
+                        <option value="" disabled>
+                          Choose a service
+                        </option>
+                        {cfg.names
+                          .filter((n) => !form.links.some((l) => l.name === n))
+                          .sort()
+                          .map((n) => (
+                            <option key={n}>{n}</option>
+                          ))}
+                      </select>
+                      <div className="customService">
+                        <FormField
+                          label="Add another service"
+                          hideLabel
+                          fieldKey="customService"
+                        >
+                          {(controlProps) => (
+                            <input
+                              {...controlProps}
+                              ref={customServiceRef}
+                              type="text"
+                              maxLength={80}
+                              placeholder="Add another service"
+                              autoComplete="off"
+                              value={customService}
+                              onChange={(e) => setCustomService(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  addCustomService();
+                                }
+                              }}
+                            />
+                          )}
+                        </FormField>
                         <button
                           type="button"
                           className="white"
-                          key={n}
-                          onClick={() =>
-                            update({
-                              links: form.links.filter((l) => l.name !== n),
-                            })
-                          }
+                          disabled={!customService.trim()}
+                          onClick={addCustomService}
                         >
-                          {n}
-                          <X />
+                          Add
                         </button>
-                      ))}
-                    </div>
-                    <select
-                      aria-label="Link service"
-                      value=""
-                      onChange={(e) =>
-                        update({
-                          links: [
-                            ...form.links,
-                            { name: e.target.value, manual: true },
-                          ],
-                        })
-                      }
-                    >
-                      <option value="" disabled>
-                        Choose a service
-                      </option>
-                      {cfg.names
-                        .filter((n) => !form.links.some((l) => l.name === n))
-                        .sort()
-                        .map((n) => (
-                          <option key={n}>{n}</option>
-                        ))}
-                    </select>
-                    <div className="customService">
-                      <input
-                        type="text"
-                        maxLength={80}
-                        placeholder="Add another service"
-                        value={customService}
-                        onChange={(e) => setCustomService(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="white"
-                        disabled={!customService.trim()}
-                        onClick={() => {
-                          const name = customService.trim();
-                          if (
-                            name &&
-                            !form.links.some(
-                              (l) => l.name.toLowerCase() === name.toLowerCase(),
-                            )
-                          )
-                            update({
-                              links: [...form.links, { name, manual: true }],
-                            });
-                          setCustomService("");
-                        }}
-                      >
-                        Add
-                      </button>
-                    </div>
+                      </div>
+                    </FieldGroup>
                     <p>
                       Services linked through bills can be changed in Bills.
                     </p>
@@ -2861,25 +3483,32 @@ function App({ cfg }) {
                 )}
                 {["Review activity", "Add bill"].includes(modal) && (
                   <>
-                    <label>
-                      Activity type
-                      <select
-                        value={activity(form)}
-                        onChange={(e) => {
-                          const kind = e.target.value;
-                          update({
-                            kind,
-                            period: kind === "subscription" ? "month" : "once",
-                          });
-                        }}
-                      >
-                        {Object.entries(types).map(([k, v]) => (
-                          <option value={k} key={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <FormField
+                      label="Activity type"
+                      fieldKey="kind"
+                      error={fieldErrors.kind}
+                    >
+                      {(controlProps) => (
+                        <select
+                          {...controlProps}
+                          value={activity(form)}
+                          onChange={(e) => {
+                            const kind = e.target.value;
+                            update({
+                              kind,
+                              period:
+                                kind === "subscription" ? "month" : "once",
+                            });
+                          }}
+                        >
+                          {Object.entries(types).map(([k, v]) => (
+                            <option value={k} key={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </FormField>
                     {nonbill(form) && (
                       <p>
                         {form.kind === "signup"
@@ -2896,23 +3525,13 @@ function App({ cfg }) {
                         receipt. Ignore repeat messages for the same plan.
                       </p>
                     )}
-                    {!nonbill(form) &&
-                      !form.approved &&
-                      form.email &&
-                      d.bills.some(
-                        (b) =>
-                          b.approved &&
-                          b.provider === form.provider &&
-                          b.email === form.email &&
-                          b.period !== "once",
-                      ) && (
-                        <p role="alert">
-                          A recurring plan for {form.provider} is already linked
-                          to this inbox. If this is another receipt for that
-                          plan, choose Ignore message to avoid counting it
-                          twice.
-                        </p>
-                      )}
+                    {hasDuplicatePlanWarning && (
+                      <p className="alertText">
+                        A recurring plan for {form.provider} is already linked
+                        to this inbox. If this is another receipt for that plan,
+                        choose Ignore message to avoid counting it twice.
+                      </p>
+                    )}
                     {serviceInput}
                     {field("Billing email", "email", "email")}
                     {!nonbill(form) && (
@@ -2933,59 +3552,66 @@ function App({ cfg }) {
                             {d.currency} monthly budget.
                           </p>
                         )}
-                        <label>
-                          How often?
-                          <select
-                            value={form.period}
-                            onChange={(e) =>
-                              update({
-                                period: e.target.value,
-                                kind:
-                                  e.target.value === "once"
-                                    ? "purchase"
-                                    : "subscription",
-                              })
-                            }
-                          >
-                            {form.kind === "subscription" &&
-                            form.period === "once" ? (
-                              <option value="once" disabled>
-                                Choose frequency
-                              </option>
-                            ) : (
-                              <option value="once">One time</option>
-                            )}
-                            <option value="month">Monthly</option>
-                            <option value="year">Yearly</option>
-                          </select>
-                        </label>
+                        <FormField
+                          label="How often?"
+                          fieldKey="period"
+                          error={fieldErrors.period}
+                        >
+                          {(controlProps) => (
+                            <select
+                              {...controlProps}
+                              value={form.period}
+                              onChange={(e) =>
+                                update({
+                                  period: e.target.value,
+                                  kind:
+                                    e.target.value === "once"
+                                      ? "purchase"
+                                      : "subscription",
+                                })
+                              }
+                            >
+                              {form.kind === "subscription" &&
+                              form.period === "once" ? (
+                                <option value="once" disabled>
+                                  Choose frequency
+                                </option>
+                              ) : (
+                                <option value="once">One time</option>
+                              )}
+                              <option value="month">Monthly</option>
+                              <option value="year">Yearly</option>
+                            </select>
+                          )}
+                        </FormField>
                       </>
                     )}
-                    <label>Linked projects</label>
-                    {!ps.length && <p>You can link projects later.</p>}
-                    {ps.map((q) => (
-                      <label className="check" key={q.id}>
-                        <input
-                          type="checkbox"
-                          checked={form.projectIds.includes(q.id)}
-                          onChange={(e) =>
-                            update({
-                              projectIds: e.target.checked
-                                ? [...form.projectIds, q.id]
-                                : form.projectIds.filter((x) => x !== q.id),
-                            })
-                          }
-                        />
-                        {q.name}
-                        {suggest(form, ps).includes(q) && (
-                          <small>
-                            {q.email && q.email === form.email
-                              ? "Service and email match"
-                              : "Service match"}
-                          </small>
-                        )}
-                      </label>
-                    ))}
+                    <FieldGroup legend="Linked projects">
+                      {!ps.length && <p>You can link projects later.</p>}
+                      {ps.map((q) => (
+                        <label className="check" key={q.id}>
+                          <input
+                            type="checkbox"
+                            checked={form.projectIds.includes(q.id)}
+                            onChange={(e) =>
+                              update({
+                                projectIds: e.target.checked
+                                  ? [...form.projectIds, q.id]
+                                  : form.projectIds.filter((x) => x !== q.id),
+                              })
+                            }
+                          />
+                          {q.name}
+                          {suggest(form, ps).includes(q) && (
+                            <small>
+                              {q.email && q.email === form.email
+                                ? "Service and email match"
+                                : "Service match"}
+                            </small>
+                          )}
+                        </label>
+                      ))}
+                    </FieldGroup>
                     {submitBtn(nonbill(form) ? "Save activity" : "Save bill")}
                     {modal === "Review activity" && (
                       <button
@@ -3006,10 +3632,7 @@ function App({ cfg }) {
                       RefreshCcw,
                       "Connect an inbox",
                       "Automatic sync with browser sign in",
-                      () => {
-                        close();
-                        go("Connections");
-                      },
+                      () => goWithFocus("Connections"),
                     )}
                     {dropdown("Email source", "source", [
                       "Files",
@@ -3187,11 +3810,7 @@ function App({ cfg }) {
           )}
         </Dialog>
       )}
-      {msg && (
-        <div className="notice" role="status">
-          {msg}
-        </div>
-      )}
+      {msg && <div className="notice">{msg}</div>}
     </>
   );
 }
@@ -3200,9 +3819,13 @@ api
   .then((cfg) =>
     createRoot(document.getElementById("root")).render(
       cfg.error ? (
-        <p>Unable to read your workspace. Check local file permissions.</p>
+        <p role="alert">
+          Unable to read your workspace. Check local file permissions.
+        </p>
       ) : (
-        <App cfg={cfg} />
+        <LiveAnnouncerProvider>
+          <App cfg={cfg} />
+        </LiveAnnouncerProvider>
       ),
     ),
   );

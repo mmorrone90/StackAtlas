@@ -307,5 +307,9 @@ export function Logo({ name = "", plain = false }) {
       </b>
     );
   }
-  return <span className={"logo" + (plain ? " plain" : "")}>{glyph}</span>;
+  return (
+    <span className={"logo" + (plain ? " plain" : "")} aria-hidden="true">
+      {glyph}
+    </span>
+  );
 }
