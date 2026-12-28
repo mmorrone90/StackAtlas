@@ -32,8 +32,9 @@
     "mac": {
       "target": "zip",
       "category": "public.app-category.finance",
-      "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.inherit.plist"
     },
     "win": {
       "target": "nsis"

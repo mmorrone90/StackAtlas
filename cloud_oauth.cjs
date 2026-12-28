@@ -52,20 +52,35 @@ async function authorizeGrant(p, open, request = fetch, signal) {
       value ? resolve(value) : reject(failure(reason));
     };
     const cancel = () => done(null, "cancelled");
+    const callbackPath = p.callbackPath || "/callback";
     const server = http.createServer((req, res) => {
-      const host = redirectUri ? new URL(redirectUri).host : "";
+      if (!redirectUri) {
+        res.writeHead(400);
+        res.end();
+        return;
+      }
+      const host = new URL(redirectUri).host;
       if (
         req.method !== "GET" ||
         req.headers.host !== host ||
-        !req.url
+        !req.url ||
+        req.url.startsWith("//") ||
+        !req.url.startsWith(callbackPath + "?")
       ) {
         res.writeHead(400);
         res.end();
         return;
       }
-      const url = new URL(req.url, redirectUri);
+      let url;
+      try {
+        url = new URL(req.url, redirectUri);
+      } catch {
+        res.writeHead(400);
+        res.end();
+        return;
+      }
       if (
-        url.pathname !== (p.callbackPath || "/callback") ||
+        url.pathname !== callbackPath ||
         url.searchParams.get("state") !== state
       ) {
         res.writeHead(400);

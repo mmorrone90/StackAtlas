@@ -148,6 +148,41 @@ check("no obvious OAuth secrets or operator emails in test/ or docs/", () => {
   }
 });
 
+check("package.json enables macOS Hardened Runtime with minimal entitlements", () => {
+  const pkg = JSON.parse(read("package.json"));
+  const mac = pkg.build?.mac || {};
+  assert.equal(mac.hardenedRuntime, true, "build.mac.hardenedRuntime must be true");
+  assert.notEqual(mac.identity, "-", "build.mac.identity must not hardcode '-'");
+  assert.equal(
+    mac.entitlements,
+    "build/entitlements.mac.plist",
+    "build.mac.entitlements must point to build/entitlements.mac.plist",
+  );
+  assert.equal(
+    mac.entitlementsInherit,
+    "build/entitlements.mac.inherit.plist",
+    "build.mac.entitlementsInherit must point to build/entitlements.mac.inherit.plist",
+  );
+
+  for (const plistPath of [
+    "build/entitlements.mac.plist",
+    "build/entitlements.mac.inherit.plist",
+  ]) {
+    assert.ok(exists(plistPath), "Missing entitlements file: " + plistPath);
+    const plist = read(plistPath);
+    assert.doesNotMatch(
+      plist,
+      /com\.apple\.security\.cs\.allow-dyld-environment-variables/,
+      plistPath + " must omit com.apple.security.cs.allow-dyld-environment-variables",
+    );
+    assert.doesNotMatch(
+      plist,
+      /com\.apple\.security\.cs\.disable-library-validation/,
+      plistPath + " must omit com.apple.security.cs.disable-library-validation",
+    );
+  }
+});
+
 if (process.env.APP_BUNDLE) {
   check("packaged APP_BUNDLE structure and clients.json audit", () => {
     const bundle = path.resolve(process.env.APP_BUNDLE);
