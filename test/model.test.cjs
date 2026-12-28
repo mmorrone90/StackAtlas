@@ -457,3 +457,320 @@ test("scan picks up local favicon icon and merge preserves manual icons while re
   assert.equal(d3.projects[0].icon, manualIcon);
   assert.equal(d3.projects[0].iconManual, true);
 });
+test("buildWorkspaceIndex matches unindexed services, serviceAccounts, projectAccounts, and total", async () => {
+  const {
+    sample,
+    services,
+    serviceAccounts,
+    projectAccounts,
+    total,
+    buildWorkspaceIndex,
+  } = await model;
+
+  const verifyParity = (d) => {
+    const idx = buildWorkspaceIndex(d);
+    assert.equal(idx.monthlyTotal, total(d));
+    d.projects.forEach((p, i) => {
+      assert.equal(idx.projectIndexById.get(p.id), i);
+      const expectedServices = services(p, d);
+      assert.deepEqual(idx.servicesByProjectId.get(p.id), expectedServices);
+      assert.deepEqual(idx.accountsByProjectId.get(p.id), projectAccounts(p, d));
+
+      const summary = idx.projectSummaryById.get(p.id);
+      assert.equal(summary.monthlyTotal, total(d, p));
+      assert.equal(summary.exclusiveMonthlyTotal, total(d, p, undefined, true));
+
+      const expectedHasApprovedCost = d.bills.some(
+        (b) =>
+          b.approved &&
+          b.period !== "once" &&
+          b.currency === d.currency &&
+          b.projectIds.includes(p.id),
+      );
+      assert.equal(summary.hasApprovedCost, expectedHasApprovedCost);
+
+      const nonbill = (b) =>
+        ["signup", "trial", "notice"].includes(
+          b.kind || (b.period === "once" ? "purchase" : "subscription"),
+        );
+      const expectedHasPending = d.bills.some(
+        (b) => !b.approved && !nonbill(b) && expectedServices.includes(b.provider),
+      );
+      assert.equal(summary.hasPendingBill, expectedHasPending);
+
+      for (const svc of expectedServices) {
+        assert.deepEqual(
+          idx.serviceAccountsByProject.get(p.id).get(svc),
+          serviceAccounts(p, svc, d),
+        );
+        assert.equal(
+          summary.monthlyByService.get(svc) || 0,
+          total(d, p, svc),
+        );
+        const expectedProjects = d.projects.filter((q) =>
+          services(q, d).includes(svc),
+        );
+        assert.deepEqual(idx.projectsByService.get(svc), expectedProjects);
+      }
+    });
+  };
+
+  verifyParity(sample());
+
+  // Multi-project edge-case dataset: yearly, other currency, notices, pending bills,
+  // duplicate projectIds on a bill, single-email hint vs multi-email no hint, link accounts.
+  const edge = {
+    projects: [
+      {
+        id: "p1",
+        name: "Alpha App",
+        email: "alpha@example.com",
+        links: [
+          { name: "Vercel", account: "vercel@example.com" },
+          { name: "Stripe" },
+          { name: "Cloudflare" },
+        ],
+      },
+      {
+        id: "p2",
+        name: "Beta App",
+        email: "",
+        links: [{ name: "Vercel" }, { name: "OpenAI" }],
+      },
+      {
+        id: "p3",
+        name: "Gamma App",
+        email: "gamma@example.com",
+        links: [{ name: "Resend" }],
+      },
+    ],
+    bills: [
+      {
+        id: "b1",
+        provider: "Vercel",
+        email: "billing@example.com",
+        amount: 120,
+        currency: "USD",
+        period: "year",
+        kind: "subscription",
+        approved: true,
+        projectIds: ["p1", "p2", "p1"],
+      },
+      {
+        id: "b2",
+        provider: "Stripe",
+        email: "only-stripe@example.com",
+        amount: 30,
+        currency: "USD",
+        period: "month",
+        kind: "subscription",
+        approved: false,
+        projectIds: [],
+      },
+      {
+        id: "b3",
+        provider: "Cloudflare",
+        email: "cf1@example.com",
+        amount: 20,
+        currency: "EUR",
+        period: "month",
+        kind: "subscription",
+        approved: true,
+        projectIds: ["p1"],
+      },
+      {
+        id: "b4",
+        provider: "Cloudflare",
+        email: "cf2@example.com",
+        amount: 10,
+        currency: "USD",
+        period: "once",
+        kind: "purchase",
+        approved: true,
+        projectIds: ["p1"],
+      },
+      {
+        id: "b5",
+        provider: "Sentry",
+        email: "ops@example.com",
+        amount: 26,
+        currency: "USD",
+        period: "month",
+        kind: "subscription",
+        approved: true,
+        projectIds: ["p2"],
+      },
+      {
+        id: "b6",
+        provider: "IgnoredNotice",
+        email: "ops@example.com",
+        kind: "notice",
+        period: "once",
+        approved: true,
+        projectIds: ["p2"],
+      },
+      {
+        id: "b7",
+        provider: "Resend",
+        email: "trial@example.com",
+        kind: "trial",
+        period: "once",
+        approved: false,
+        projectIds: [],
+      },
+    ],
+    currency: "USD",
+    budget: 100,
+    history: [],
+    ignored: [],
+  };
+  verifyParity(edge);
+  const edgeIdx = buildWorkspaceIndex(edge);
+  assert.ok(edgeIdx.searchTextByProjectId.get("p2").includes("sentry"));
+  assert.ok(edgeIdx.searchTextByProjectId.get("p1").includes("vercel@example.com"));
+});
+test("buildRepeatReceiptIndex and totalsByEmail match unindexed helpers across edge cases", async () => {
+  const {
+    isRepeatReceipt,
+    buildRepeatReceiptIndex,
+    total,
+    totalsByEmail,
+  } = await model;
+
+  const bills = [
+    // Approved recurring peer
+    { id: "1", provider: " Vercel ", email: "TEAM@Example.com ", kind: "subscription", period: "month", amount: 20, currency: "USD", approved: true, projectIds: [] },
+    // Unapproved repeat of #1
+    { id: "2", provider: "vercel", email: "team@example.com", kind: "subscription", period: "month", amount: 20, currency: "USD", approved: false, projectIds: [] },
+    // Non-billable (trial/signup/notice)
+    { id: "3", provider: "Vercel", email: "team@example.com", kind: "trial", period: "once", approved: false, projectIds: [] },
+    { id: "4", provider: "Vercel", email: "team@example.com", kind: "signup", period: "once", approved: false, projectIds: [] },
+    { id: "5", provider: "Vercel", email: "team@example.com", kind: "notice", period: "once", approved: false, projectIds: [] },
+    // Empty provider or email
+    { id: "6", provider: "   ", email: "team@example.com", kind: "subscription", period: "month", approved: false, projectIds: [] },
+    { id: "7", provider: "Vercel", email: "", kind: "subscription", period: "month", approved: false, projectIds: [] },
+    // Duplicate ID only (no distinct peer)
+    { id: "dup", provider: "Linear", email: "ops@example.com", kind: "subscription", period: "month", approved: false, projectIds: [] },
+    { id: "dup", provider: "Linear", email: "ops@example.com", kind: "subscription", period: "month", approved: false, projectIds: [] },
+    // Approved one-time bill should NOT make an unapproved bill a repeat receipt
+    { id: "once1", provider: "OpenAI", email: "ai@example.com", kind: "purchase", period: "once", amount: 50, currency: "USD", approved: true, projectIds: [] },
+    { id: "once2", provider: "OpenAI", email: "ai@example.com", kind: "subscription", period: "month", amount: 20, currency: "USD", approved: false, projectIds: [] },
+    // Collision test for "::" delimiter
+    { id: "c1", provider: "a::b", email: "c@example.com", kind: "subscription", period: "month", approved: false, projectIds: [] },
+    { id: "c2", provider: "a", email: "b::c@example.com", kind: "subscription", period: "month", approved: false, projectIds: [] },
+    // Yearly & other currency for totalsByEmail
+    { id: "y1", provider: "GitHub", email: "team@example.com", kind: "subscription", period: "year", amount: 120, currency: "USD", approved: true, projectIds: [] },
+    { id: "e1", provider: "GitHub", email: "team@example.com", kind: "subscription", period: "month", amount: 50, currency: "EUR", approved: true, projectIds: [] },
+  ];
+
+  const idx = buildRepeatReceiptIndex(bills);
+  for (const b of bills) {
+    assert.equal(idx.has(b), isRepeatReceipt(b, bills), `Mismatch for bill ${b.id}`);
+  }
+  assert.equal(idx.has({ id: "external", provider: "Vercel", email: "team@example.com", kind: "subscription", period: "month", approved: false }), true);
+  assert.equal(idx.has(null), false);
+
+  const d = { bills, currency: "USD" };
+  const byEmail = totalsByEmail(d);
+  const emails = [...new Set(bills.map((b) => b.email).filter(Boolean))];
+  for (const email of emails) {
+    assert.equal(
+      byEmail.get(email) || 0,
+      total({ ...d, bills: d.bills.filter((b) => b.email === email) }),
+      `Total mismatch for ${email}`,
+    );
+  }
+});
+test("indexed merge handles cross-source slug match, ambiguous skips, live source updates, link tags, and duplicate bills", async () => {
+  const { empty, merge } = await model;
+
+  // Ambiguous slug: two existing projects lack "GitHub" source -> incoming should append, not merge.
+  const start = {
+    ...empty(),
+    projects: [
+      { id: "p1", name: "my-app", email: "", links: [{ name: "Vercel", tag: undefined }, { name: "Vercel", tag: "" }, { name: "Vercel", tag: null }], sources: ["Project folder"] },
+      { id: "p2", name: "My App", email: "", links: [], sources: ["Project folder"] },
+      { id: "p3", name: "unique-app", email: "", links: [{ name: "Stripe", tag: undefined }], sources: ["Project folder"] },
+    ],
+    ignored: ["ign1"],
+  };
+
+  const next = merge(
+    start,
+    {
+      projects: [
+        // Ambiguous slug -> appends
+        { id: "gh-amb", name: "org/my-app", email: "a@example.com", links: [{ name: "GitHub" }] },
+        // Unique slug -> merges into p3, adding "GitHub" to p3.sources
+        { id: "gh-u1", name: "org/unique-app", email: "u@example.com", links: [{ name: "Stripe", tag: undefined, manual: true, account: "s@example.com" }, { name: "Stripe", tag: "" }] },
+        // Second incoming with same slug in same batch -> p3 now has "GitHub", so appends!
+        { id: "gh-u2", name: "other/unique-app", email: "u2@example.com", links: [{ name: "GitHub" }] },
+      ],
+      bills: [
+        { id: "ign1", provider: "Vercel", amount: 10, approved: false, projectIds: [] },
+        { id: "b1", provider: "OpenAI", period: "once", approved: false, projectIds: [] },
+        // Duplicate ID in same batch backfills amount & period
+        { id: "b1", provider: "OpenAI", amount: 25, currency: "USD", period: "month", kind: "subscription", approved: false, projectIds: [] },
+      ],
+      skipped: 0,
+    },
+    "GitHub",
+    "dev@example.com",
+  );
+
+  assert.equal(next.projects.length, 5);
+  assert.equal(next.projects[2].id, "p3");
+  assert.deepEqual(next.projects[2].sources, ["Project folder", "GitHub"]);
+  // Undefined and "" tags stay distinct, while matching undefined tag promotes manual and backfills account
+  assert.equal(next.projects[2].links.length, 2);
+  assert.equal(next.projects[2].links[0].manual, true);
+  assert.equal(next.projects[2].links[0].account, "s@example.com");
+  assert.equal(next.projects[2].links[1].tag, "");
+  // Ignored bill skipped, duplicate intra-batch bill backfilled
+  assert.equal(next.bills.length, 1);
+  assert.equal(next.bills[0].id, "b1");
+  assert.equal(next.bills[0].amount, 25);
+  assert.equal(next.bills[0].period, "month");
+});
+test("formatMoney caches Intl.NumberFormat instances and falls back on invalid currency", async () => {
+  const { formatMoney, moneyFormatters } = await import("../src/format.mjs");
+  moneyFormatters.clear();
+
+  assert.equal(formatMoney(1234.5, "USD"), "$1,234.50");
+  const usdFmt = moneyFormatters.get("USD");
+  assert.ok(usdFmt instanceof Intl.NumberFormat);
+  assert.equal(formatMoney(0, "USD"), "$0.00");
+  assert.equal(moneyFormatters.get("USD"), usdFmt);
+
+  assert.equal(formatMoney(42.1, "INVALID_CODE"), "INVALID_CODE 42.10");
+  assert.equal(moneyFormatters.get("INVALID_CODE"), null);
+  assert.equal(formatMoney(9, "INVALID_CODE"), "INVALID_CODE 9.00");
+});
+test("App splits views and modals into React.memo components with lazy mounting", () => {
+  const src = require("node:fs").readFileSync(
+    path.join(__dirname, "..", "src", "app.jsx"),
+    "utf8",
+  );
+  for (const name of [
+    "MapView",
+    "ProjectSidebar",
+    "ProjectsPage",
+    "BillsPage",
+    "ConnectionsPage",
+    "AppModals",
+  ]) {
+    assert.match(
+      src,
+      new RegExp(`const ${name} = memo\\(function ${name}`),
+      `Expected ${name} to be wrapped in React.memo`,
+    );
+  }
+  // Ensure App itself does not eagerly call Bills/Projects/Modal derivations
+  const appStart = src.indexOf("export function App(");
+  assert.ok(appStart > 0);
+  const appBody = src.slice(appStart);
+  assert.doesNotMatch(appBody, /\brenewalGroups\(/);
+  assert.doesNotMatch(appBody, /\bduplicateProjectCandidates\(/);
+  assert.doesNotMatch(appBody, /\bbuildRepeatReceiptIndex\(/);
+  assert.doesNotMatch(appBody, /\btotalsByEmail\(/);
+});
