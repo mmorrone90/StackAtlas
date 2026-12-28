@@ -17,10 +17,19 @@ function serviceManager({
   scanFn = require("./discovery.cjs").scan,
   salt = null,
   getFingerprints = () => true,
-  existsSync = fs.existsSync,
+  existsSync = null,
   now = Date.now,
   request = fetch,
 }) {
+  async function pathExists(folderPath) {
+    if (existsSync) return Boolean(existsSync(folderPath));
+    try {
+      await fs.promises.access(folderPath);
+      return true;
+    } catch {
+      return false;
+    }
+  }
   let rows = [],
     locked = false;
   const running = new Set();
@@ -169,9 +178,10 @@ function serviceManager({
     try {
       let res;
       if (s.authType === "folder") {
-        if (!s.folderPath || !existsSync(s.folderPath)) {
+        if (!s.folderPath || !(await pathExists(s.folderPath))) {
           throw failure("missing");
         }
+        if (!active()) return;
         res = await scanFn(s.folderPath, salt, {
           fingerprints: getFingerprints(),
         });

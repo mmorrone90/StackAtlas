@@ -15,15 +15,31 @@ const cloudOAuth = require("./cloud_oauth.cjs");
 const fs = require("node:fs"),
   path = require("node:path"),
   crypto = require("node:crypto");
+const { createWorkspaceStore } = require("./storage.cjs");
 let win;
 const html = path.join(__dirname, "index.html");
-function setup() {
+async function setup() {
   const dir = app.getPath("userData"),
     file = path.join(dir, "workspace.json"),
     seed = path.join(dir, "seed");
-  if (!fs.existsSync(seed))
-    fs.writeFileSync(seed, crypto.randomBytes(32), { mode: 0o600 });
-  const salt = fs.readFileSync(seed);
+  let salt;
+  try {
+    salt = await fs.promises.readFile(seed);
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+    salt = crypto.randomBytes(32);
+    await fs.promises.writeFile(seed, salt, { mode: 0o600 });
+  }
+  const workspace = createWorkspaceStore(file);
+  await workspace.init();
+  let clientsConfig = {};
+  try {
+    clientsConfig = JSON.parse(
+      await fs.promises.readFile(path.join(__dirname, "clients.json"), "utf8"),
+    );
+  } catch (e) {
+    if (e.code !== "ENOENT") throw e;
+  }
   function handle(name, fn) {
     ipcMain.handle(name, async (e, args) => {
       if (
@@ -39,20 +55,17 @@ function setup() {
     });
   }
 
-  const read = () =>
-    fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
-  function persist(data) {
-    fs.writeFileSync(file + ".tmp", JSON.stringify(data), { mode: 0o600 });
-    fs.renameSync(file + ".tmp", file);
-  }
+  const read = () => workspace.read();
+  const persist = (data) => workspace.persist(data);
   function send(channel, value) {
     if (win && !win.isDestroyed()) win.webContents.send(channel, value);
   }
   const { manager, vault } = require("./inbox.cjs");
   const { serviceManager } = require("./services.cjs");
+  const inboxStore = vault(dir, safeStorage);
   const inbox = manager({
-    store: vault(dir, safeStorage),
-    clients: require("./identity.cjs").providers(),
+    store: inboxStore,
+    clients: require("./identity.cjs").providers(process.env, clientsConfig),
     open: (url) => shell.openExternal(url),
     notify: (state) => send("accounts", state),
     deliver: (bills) => {
@@ -90,12 +103,7 @@ function setup() {
     const known = new Set([...data.ignored, ...data.bills.map((b) => b.id)]);
     return bills.filter((b) => !known.has(b.id) && known.add(b.id));
   }
-  const readClients = () => {
-    const clientsFile = path.join(__dirname, "clients.json");
-    return fs.existsSync(clientsFile)
-      ? JSON.parse(fs.readFileSync(clientsFile, "utf8"))
-      : {};
-  };
+  const readClients = () => clientsConfig;
   const githubClientId = () => github.client(readClients(), process.env);
   const cloudOAuthProviders = () =>
     cloudOAuth.providers(readClients(), process.env);
@@ -109,8 +117,9 @@ function setup() {
     persist(next);
     send("projects", { result, source, email: email || "" });
   }
+  const serviceStore = vault(dir, safeStorage, process.platform, "services.bin");
   const serviceMgr = serviceManager({
-    store: vault(dir, safeStorage, process.platform, "services.bin"),
+    store: serviceStore,
     deliver: deliverProjects,
     notify: (state) => send("services", state),
     githubClientId,
@@ -399,6 +408,29 @@ function setup() {
     return true;
   });
   handle("cloud", cloud);
+  let flushDone = false;
+  let flushing = null;
+  app.on("before-quit", (e) => {
+    if (flushDone) return;
+    if (
+      !workspace.hasPending() &&
+      !inboxStore.hasPending() &&
+      !serviceStore.hasPending()
+    ) {
+      return;
+    }
+    e.preventDefault();
+    if (!flushing) {
+      flushing = Promise.allSettled([
+        workspace.flush(),
+        inboxStore.flush(),
+        serviceStore.flush(),
+      ]).finally(() => {
+        flushDone = true;
+        app.quit();
+      });
+    }
+  });
   session.defaultSession.setPermissionRequestHandler((_, __, cb) => cb(false));
 }
 function launch() {
@@ -424,8 +456,8 @@ function launch() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => win?.focus());
-  app.whenReady().then(() => {
-    setup();
+  app.whenReady().then(async () => {
+    await setup();
     launch();
   });
   app.on("window-all-closed", () => app.quit());

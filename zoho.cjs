@@ -1,5 +1,6 @@
 const { bill, receiptSubject } = require("./discovery.cjs");
 const { parseRetryAfter } = require("./identity.cjs");
+const { runPool } = require("./storage.cjs");
 const mail = "https://mail.zoho.eu/api/accounts";
 function issue(code, extra) {
   return Object.assign(Error(code), { code }, extra);
@@ -20,10 +21,12 @@ function client(config, env) {
     },
   };
 }
-async function read(path, access, request) {
+async function read(path, access, request, signal) {
   const r = await request(mail + path, {
     headers: { Authorization: "Zoho-oauthtoken " + access },
-    signal: AbortSignal.timeout(25000),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(25000)])
+      : AbortSignal.timeout(25000),
     redirect: "error",
   });
   if (!r.ok) {
@@ -47,6 +50,7 @@ async function read(path, access, request) {
   const chunks = [];
   let n = 0;
   for await (const chunk of r.body) {
+    if (signal?.aborted) throw issue("cancelled");
     n += chunk.length;
     if (n > 4200000) throw issue("large");
     chunks.push(chunk);
@@ -83,7 +87,14 @@ async function profile(token, expected, request) {
   if (!account || !/^\d+$/.test(account.accountId)) throw issue("mismatch");
   return { accountId: String(account.accountId), email: expected };
 }
-async function page(account, token, until, cursor, request, active) {
+async function page(
+  account,
+  token,
+  until,
+  cursor,
+  request = fetch,
+  active = () => true,
+) {
   if (!/^\d+$/.test(account.accountId)) throw issue("reconnect");
   const from = (account.last || until - 90 * 86400000) - 600000;
   const base = "/" + account.accountId + "/messages/";
@@ -105,6 +116,7 @@ async function page(account, token, until, cursor, request, active) {
   const bills = [];
   let skipped = 0,
     done = false;
+  const eligible = [];
   for (const item of list || []) {
     if (!active()) throw issue("cancelled");
     if (Number(item.receivedTime) < from) {
@@ -120,22 +132,32 @@ async function page(account, token, until, cursor, request, active) {
       skipped++;
       continue;
     }
-    try {
-      const raw = await read(
-        base + item.messageId + "/originalmessage",
-        token,
-        request,
-      );
-      if (!raw?.content) {
-        skipped++;
-        continue;
+    eligible.push(item);
+  }
+  const outcomes = await runPool(
+    eligible,
+    4,
+    async (item, _, signal) => {
+      try {
+        const raw = await read(
+          base + item.messageId + "/originalmessage",
+          token,
+          request,
+          signal,
+        );
+        if (!raw?.content) return { skipped: true };
+        const record = await bill(Buffer.from(raw.content), account.email);
+        return { item: record };
+      } catch (e) {
+        if (["missing", "large"].includes(e.code)) return { skipped: true };
+        throw e;
       }
-      const record = await bill(Buffer.from(raw.content), account.email);
-      if (record) bills.push(record);
-    } catch (e) {
-      if (["missing", "large"].includes(e.code)) skipped++;
-      else throw e;
-    }
+    },
+    { active },
+  );
+  for (const entry of outcomes) {
+    if (entry?.skipped) skipped++;
+    else if (entry?.item) bills.push(entry.item);
   }
   return {
     bills,

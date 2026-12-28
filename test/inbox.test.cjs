@@ -356,3 +356,210 @@ test("rescan resets checkpoint and runs a fresh sync pass", async () => {
   assert.ok(data.calls.length > beforeCalls);
   assert.ok(data.rows[0].last > 0);
 });
+
+function makeReceipt(idx, amount) {
+  return (
+    "From: billing@vercel.com\r\n" +
+    "To: alias@example.com\r\n" +
+    `Message-ID: <msg-${idx}@example.com>\r\n` +
+    `Subject: Vercel invoice #${idx}\r\n\r\n` +
+    `Paid $${amount}.00`
+  );
+}
+
+test("Gmail page fetches concurrently within cap 6, preserves deterministic order, skipped counts, and cursor", async () => {
+  const messages = Array.from({ length: 14 }, (_, i) => ({ id: "m" + i }));
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const request = async (url, opts) => {
+    if (!url.includes("format=raw")) {
+      return json({ messages, nextPageToken: "next-tok" });
+    }
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    const id = Number(url.match(/\/m(\d+)\?format=raw/)[1]);
+    // Reverse delay so later messages finish earlier to test deterministic ordering.
+    await new Promise((r) => setTimeout(r, (15 - id) * 3));
+    inFlight--;
+    assert.ok(opts.signal);
+    if (id === 3) return new Response("not found", { status: 404 });
+    if (id === 5) return new Response("x".repeat(3_000_050));
+    if (id === 7) return new Response("not valid json");
+    return json({ raw: Buffer.from(makeReceipt(id, 10 + id)).toString("base64url") });
+  };
+  const res = await page(
+    { source: "Google", email: "user@example.com" },
+    "tok",
+    Date.now(),
+    null,
+    request,
+  );
+  assert.ok(maxInFlight > 1, "Gmail page must not revert to serial execution");
+  assert.ok(maxInFlight <= 6, `Gmail concurrency exceeded cap 6: ${maxInFlight}`);
+  assert.equal(res.skipped, 3);
+  assert.equal(res.cursor, "next-tok");
+  assert.deepEqual(
+    res.bills.map((b) => b.amount),
+    [10, 11, 12, 14, 16, 18, 19, 20, 21, 22, 23],
+  );
+});
+
+test("Microsoft Graph page enforces cap 4, pre-filters subjects, and preserves order", async () => {
+  const value = Array.from({ length: 12 }, (_, i) => ({
+    id: "g" + i,
+    subject: i % 3 === 0 ? "Team standup" : `Invoice #${i}`,
+  }));
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const fetched = [];
+  const request = async (url) => {
+    if (!url.endsWith("/$value")) {
+      return json({ value, "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/messages?next=2" });
+    }
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    const id = Number(url.match(/\/g(\d+)\/\$value/)[1]);
+    fetched.push(id);
+    await new Promise((r) => setTimeout(r, (12 - id) * 3));
+    inFlight--;
+    return new Response(makeReceipt(id, 20 + id));
+  };
+  const res = await page(
+    { source: "Microsoft", email: "user@example.com" },
+    "tok",
+    Date.now(),
+    null,
+    request,
+  );
+  assert.ok(maxInFlight > 1, "Graph page must not revert to serial execution");
+  assert.ok(maxInFlight <= 4, `Graph concurrency exceeded cap 4: ${maxInFlight}`);
+  assert.equal(fetched.length, 8);
+  assert.equal(res.skipped, 0);
+  assert.equal(res.cursor, "https://graph.microsoft.com/v1.0/me/messages?next=2");
+  assert.deepEqual(
+    res.bills.map((b) => b.amount),
+    [21, 22, 24, 25, 27, 28, 30, 31],
+  );
+});
+
+test("Zoho Europe page enforces cap 4, pre-filters cutoff/size/id, and preserves order and skipped counts", async () => {
+  const now = Date.now();
+  const list = [
+    { messageId: "100", subject: "Invoice #0", receivedTime: now - 1000, size: 1000 },
+    { messageId: "101", subject: "Invoice #1", receivedTime: now - 2000, size: 1000 },
+    { messageId: "bad-id", subject: "Invoice bad", receivedTime: now - 2500, size: 1000 },
+    { messageId: "102", subject: "Invoice huge", receivedTime: now - 2600, size: 3_500_000 },
+    { messageId: "103", subject: "Invoice #3", receivedTime: now - 3000, size: 1000 },
+    { messageId: "104", subject: "Invoice #4", receivedTime: now - 4000, size: 1000 },
+    { messageId: "105", subject: "Invoice #5", receivedTime: now - 5000, size: 1000 },
+    { messageId: "106", subject: "Invoice #6", receivedTime: now - 6000, size: 1000 },
+    { messageId: "107", subject: "Invoice old", receivedTime: now - 100 * 86400000, size: 1000 },
+  ];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const wrap = (data) => json({ status: { code: 200 }, data });
+  const request = async (url) => {
+    if (url.includes("/messages/view?")) return wrap(list);
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    const id = Number(url.match(/\/messages\/(\d+)\/originalmessage/)[1]);
+    await new Promise((r) => setTimeout(r, (110 - id) * 3));
+    inFlight--;
+    if (id === 103) return new Response("missing", { status: 404 });
+    return wrap({ content: makeReceipt(id, id) });
+  };
+  const res = await page(
+    { source: "Zoho Europe", accountId: "789", email: "user@example.com" },
+    "tok",
+    now,
+    null,
+    request,
+  );
+  assert.ok(maxInFlight > 1, "Zoho page must not revert to serial execution");
+  assert.ok(maxInFlight <= 4, `Zoho concurrency exceeded cap 4: ${maxInFlight}`);
+  // 2 pre-filter skipped (bad-id + size > 3MB) + 1 404 missing = 3 skipped
+  assert.equal(res.skipped, 3);
+  assert.equal(res.cursor, null);
+  assert.deepEqual(
+    res.bills.map((b) => b.amount),
+    [100, 101, 104, 105, 106],
+  );
+});
+
+test("OAuth page aborts in-flight fetches on !active() cancellation and fails fast on 429 rate_limited", async () => {
+  // 1. Cancellation via !active() aborts remaining fetches immediately.
+  let isActive = true;
+  let started = 0;
+  let aborted = 0;
+  const cancelMessages = Array.from({ length: 12 }, (_, i) => ({ id: "c" + i }));
+  await assert.rejects(
+    page(
+      { source: "Google", email: "user@example.com" },
+      "tok",
+      Date.now(),
+      null,
+      async (url, opts) => {
+        if (!url.includes("format=raw")) return json({ messages: cancelMessages });
+        started++;
+        const id = Number(url.match(/\/c(\d+)\?format=raw/)[1]);
+        if (id === 0) {
+          await new Promise((r) => setTimeout(r, 10));
+          isActive = false;
+          return json({ raw: Buffer.from(makeReceipt(0, 10)).toString("base64url") });
+        }
+        return await new Promise((_, reject) => {
+          opts.signal.addEventListener(
+            "abort",
+            () => {
+              aborted++;
+              reject(opts.signal.reason || new Error("aborted"));
+            },
+            { once: true },
+          );
+        });
+      },
+      () => isActive,
+    ),
+    { code: "cancelled" },
+  );
+  assert.ok(aborted >= 1, "In-flight fetches must abort on cancellation");
+  assert.ok(started <= 6, "No new fetches should start after cancellation");
+
+  // 2. Fail-fast HTTP 429 preserves retryAfterMs and aborts in-flight fetches.
+  let rlAborted = 0;
+  let rlStarted = 0;
+  const rlMessages = Array.from({ length: 12 }, (_, i) => ({ id: "r" + i }));
+  await assert.rejects(
+    page(
+      { source: "Google", email: "user@example.com" },
+      "tok",
+      Date.now(),
+      null,
+      async (url, opts) => {
+        if (!url.includes("format=raw")) return json({ messages: rlMessages });
+        rlStarted++;
+        const id = Number(url.match(/\/r(\d+)\?format=raw/)[1]);
+        if (id === 1) {
+          await new Promise((r) => setTimeout(r, 10));
+          return new Response("too many requests", {
+            status: 429,
+            headers: { "Retry-After": "90" },
+          });
+        }
+        return await new Promise((_, reject) => {
+          opts.signal.addEventListener(
+            "abort",
+            () => {
+              rlAborted++;
+              reject(opts.signal.reason || new Error("aborted"));
+            },
+            { once: true },
+          );
+        });
+      },
+    ),
+    (err) => err.code === "rate_limited" && err.retryAfterMs === 90000,
+  );
+  assert.ok(rlAborted >= 1, "In-flight fetches must abort on 429");
+  assert.ok(rlStarted <= 6, "No new fetches should start after 429");
+});

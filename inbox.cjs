@@ -10,9 +10,12 @@ const {
 } = require("./identity.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
+const { createAtomicWriter, runPool } = require("./storage.cjs");
 const HOUR = 3600000;
 function vault(dir, storage, platform = process.platform, filename = "accounts.bin") {
   const file = path.join(dir, filename);
+  const writer = createAtomicWriter(file);
+  let lastSerialized = null;
   function available() {
     return (
       storage.isEncryptionAvailable() &&
@@ -25,21 +28,30 @@ function vault(dir, storage, platform = process.platform, filename = "accounts.b
   return {
     available,
     load() {
-      if (!fs.existsSync(file)) return [];
+      if (!fs.existsSync(file)) {
+        lastSerialized = "[]";
+        return [];
+      }
       if (!available()) throw failure("locked");
-      return JSON.parse(storage.decryptString(fs.readFileSync(file)));
+      const rows = JSON.parse(storage.decryptString(fs.readFileSync(file)));
+      lastSerialized = JSON.stringify(rows);
+      return rows;
     },
     save(rows) {
       if (!rows.length) {
-        fs.rmSync(file, { force: true });
-        fs.rmSync(file + ".tmp", { force: true });
-        return;
+        if (lastSerialized === "[]") return;
+        lastSerialized = "[]";
+        return writer.remove();
       }
       if (!available()) throw failure("locked");
-      const bytes = storage.encryptString(JSON.stringify(rows));
-      fs.writeFileSync(file + ".tmp", bytes, { mode: 0o600 });
-      fs.renameSync(file + ".tmp", file);
+      const serialized = JSON.stringify(rows);
+      if (serialized === lastSerialized) return;
+      const bytes = storage.encryptString(serialized);
+      lastSerialized = serialized;
+      return writer.write(bytes);
     },
+    flush: writer.flush,
+    hasPending: writer.hasPending,
   };
 }
 function nextURL(account, until) {
@@ -122,45 +134,53 @@ async function page(
   }
   const bills = [];
   let skipped = 0;
-  for (const msg of google ? r.messages || [] : r.value) {
+  const eligible = [];
+  for (const msg of google ? r.messages || [] : r.value || []) {
     if (!active()) throw failure("cancelled");
     if (!google && !receiptSubject.test(msg.subject || "")) continue;
-    const target =
-      base +
-      "/" +
-      encodeURIComponent(msg.id) +
-      (google ? "?format=raw" : "/$value");
-    const res = await request(target, {
-      headers: { Authorization: "Bearer " + token },
-      redirect: "error",
-      signal: AbortSignal.timeout(20000),
-    });
-    if (res.status === 404) {
-      skipped++;
-      continue;
-    }
-    if (!res.ok) throw await classifyHttpError(res);
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of res.body) {
-      size += chunk.length;
-      if (size > 3000000) break;
-      chunks.push(chunk);
-    }
-    if (size > 3000000) {
-      skipped++;
-      continue;
-    }
-    try {
-      const raw = Buffer.concat(chunks);
-      const item = await bill(
-        google ? Buffer.from(JSON.parse(raw).raw, "base64url") : raw,
-        account.email,
-      );
-      if (item) bills.push(item);
-    } catch {
-      skipped++;
-    }
+    eligible.push(msg);
+  }
+  const outcomes = await runPool(
+    eligible,
+    google ? 6 : 4,
+    async (msg, _, signal) => {
+      const target =
+        base +
+        "/" +
+        encodeURIComponent(msg.id) +
+        (google ? "?format=raw" : "/$value");
+      const res = await request(target, {
+        headers: { Authorization: "Bearer " + token },
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+      });
+      if (res.status === 404) return { skipped: true };
+      if (!res.ok) throw await classifyHttpError(res);
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of res.body) {
+        if (signal.aborted || !active()) throw failure("cancelled");
+        size += chunk.length;
+        if (size > 3000000) break;
+        chunks.push(chunk);
+      }
+      if (size > 3000000) return { skipped: true };
+      try {
+        const raw = Buffer.concat(chunks);
+        const item = await bill(
+          google ? Buffer.from(JSON.parse(raw).raw, "base64url") : raw,
+          account.email,
+        );
+        return { item };
+      } catch {
+        return { skipped: true };
+      }
+    },
+    { active },
+  );
+  for (const entry of outcomes) {
+    if (entry?.skipped) skipped++;
+    else if (entry?.item) bills.push(entry.item);
   }
   return {
     bills,

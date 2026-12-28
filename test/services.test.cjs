@@ -244,3 +244,39 @@ test("saveFolderConnection syncs hourly, via syncAll, and marks moved folders mi
   await idle(data);
   assert.equal(scans, 2);
 });
+
+test("serviceManager checks folder existence asynchronously via fs.promises.access when existsSync is omitted", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "stackatlas-folder-"));
+  const { data, store } = createStore();
+  let scans = 0;
+  try {
+    const mgr = serviceManager({
+      store,
+      deliver: async () => {},
+      notify: (s) => (data.state = s),
+      now: () => data.time,
+      scanFn: async () => {
+        scans++;
+        return { projects: [{ id: "p1", name: "app", links: [] }], skipped: 0 };
+      },
+    });
+    mgr.saveFolderConnection({
+      folderPath: folder,
+      result: { projects: [], skipped: 0 },
+    });
+    const key = data.rows[0].id;
+    await mgr.change({ action: "sync", key });
+    assert.equal(scans, 1);
+    assert.equal(data.rows[0].issue, null);
+
+    fs.rmSync(folder, { recursive: true, force: true });
+    await mgr.change({ action: "sync", key });
+    assert.equal(scans, 1);
+    assert.equal(data.rows[0].issue, "missing");
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
